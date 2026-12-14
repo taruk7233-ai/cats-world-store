@@ -12,7 +12,7 @@ const supabase = createClient(
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: true,
+      detectSessionInUrl: false,
     },
   }
 );
@@ -31,33 +31,28 @@ export default function AcceptInvitePage() {
   useEffect(() => {
     let active = true;
 
-    const initializeInvitation = async () => {
+    async function verifyInvitation() {
       try {
         const url = new URL(window.location.href);
         const params = url.searchParams;
+        const hashParams = new URLSearchParams(
+          url.hash.replace(/^#/, "")
+        );
+
+        const errorDescription =
+          params.get("error_description") ||
+          hashParams.get("error_description");
+
+        if (errorDescription) {
+          throw new Error(errorDescription);
+        }
 
         const code = params.get("code");
         const tokenHash = params.get("token_hash");
         const type = params.get("type");
 
-        const accessToken = new URLSearchParams(
-          url.hash.replace(/^#/, "")
-        ).get("access_token");
-
-        const refreshToken = new URLSearchParams(
-          url.hash.replace(/^#/, "")
-        ).get("refresh_token");
-
-        const authError =
-          params.get("error_description") ||
-          params.get("error") ||
-          new URLSearchParams(
-            url.hash.replace(/^#/, "")
-          ).get("error_description");
-
-        if (authError) {
-          throw new Error(authError);
-        }
+        const accessToken = hashParams.get("access_token");
+        const refreshToken = hashParams.get("refresh_token");
 
         if (code) {
           const { error } =
@@ -85,51 +80,39 @@ export default function AcceptInvitePage() {
 
         if (error) throw error;
 
-        if (active) {
-          setHasSession(!!data.session);
-        }
-
-        if (
-          code ||
-          tokenHash ||
-          accessToken ||
-          refreshToken
-        ) {
-          window.history.replaceState(
-            {},
-            document.title,
-            window.location.pathname
+        if (!data.session) {
+          throw new Error(
+            "Invitation link is expired or invalid. Please request a new invitation from the store owner."
           );
         }
+
+        if (active) {
+          setHasSession(true);
+        }
+
+        window.history.replaceState(
+          {},
+          document.title,
+          window.location.pathname
+        );
       } catch (error) {
         if (active) {
+          setHasSession(false);
           setMessage(
             error instanceof Error
               ? error.message
               : "Invitation verification failed."
           );
-          setHasSession(false);
         }
       } finally {
         if (active) setChecking(false);
       }
-    };
+    }
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (active) {
-          setHasSession(!!session);
-        }
-      }
-    );
-
-    initializeInvitation();
+    verifyInvitation();
 
     return () => {
       active = false;
-      subscription.unsubscribe();
     };
   }, []);
 
@@ -140,16 +123,12 @@ export default function AcceptInvitePage() {
     setMessage("");
 
     if (!hasSession) {
-      setMessage(
-        "Invitation session is missing or expired. Please open the latest invitation email."
-      );
+      setMessage("Your invitation session is missing or expired.");
       return;
     }
 
     if (password.length < 8) {
-      setMessage(
-        "Password must contain at least 8 characters."
-      );
+      setMessage("Password must contain at least 8 characters.");
       return;
     }
 
@@ -160,21 +139,28 @@ export default function AcceptInvitePage() {
 
     setSaving(true);
 
-    const { error } = await supabase.auth.updateUser({
-      password,
-    });
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password,
+      });
 
-    setSaving(false);
+      if (error) throw error;
 
-    if (error) {
-      setMessage(error.message);
-      return;
+      setSuccess(true);
+
+      setTimeout(() => {
+        router.replace("/admin");
+        router.refresh();
+      }, 1500);
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not create password."
+      );
+    } finally {
+      setSaving(false);
     }
-
-    setSuccess(true);
-
-    router.replace("/admin");
-    router.refresh();
   }
 
   return (
@@ -196,13 +182,16 @@ export default function AcceptInvitePage() {
 
         {checking ? (
           <p className="text-center text-gray-600">
-            Checking your invitation...
+            Verifying your invitation...
+          </p>
+        ) : success ? (
+          <p className="text-center text-green-700">
+            Password created successfully! Redirecting...
           </p>
         ) : !hasSession ? (
           <div className="text-center">
             <p className="text-red-700 mb-5">
-              {message ||
-                "Your invitation session is missing or expired. Please open the latest invitation email again."}
+              {message || "Invitation verification failed."}
             </p>
 
             <a
@@ -212,15 +201,8 @@ export default function AcceptInvitePage() {
               Go to Admin Login
             </a>
           </div>
-        ) : success ? (
-          <p className="text-center text-green-700">
-            Password successfully created! Redirecting...
-          </p>
         ) : (
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-5"
-          >
+          <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Create Password
@@ -229,9 +211,7 @@ export default function AcceptInvitePage() {
               <input
                 type="password"
                 value={password}
-                onChange={(e) =>
-                  setPassword(e.target.value)
-                }
+                onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter new password"
                 required
                 minLength={8}
@@ -248,9 +228,7 @@ export default function AcceptInvitePage() {
               <input
                 type="password"
                 value={confirmPassword}
-                onChange={(e) =>
-                  setConfirmPassword(e.target.value)
-                }
+                onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Confirm your password"
                 required
                 minLength={8}
@@ -270,9 +248,7 @@ export default function AcceptInvitePage() {
               disabled={saving}
               className="w-full rounded-lg bg-[#802638] px-6 py-3 text-white font-semibold hover:bg-[#702331] disabled:opacity-60"
             >
-              {saving
-                ? "Creating Password..."
-                : "Create Password"}
+              {saving ? "Creating Password..." : "Create Password"}
             </button>
           </form>
         )}
