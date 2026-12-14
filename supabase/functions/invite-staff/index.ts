@@ -23,17 +23,13 @@ function respond(body: Record<string, unknown>, status = 200) {
   });
 }
 
-// Supports the new Supabase JSON key dictionaries
-// and older plain-text environment variables.
 function getDefaultKey(raw: string | undefined): string | null {
   if (!raw) return null;
 
   try {
     const parsed = JSON.parse(raw);
 
-    if (typeof parsed === "string") {
-      return parsed;
-    }
+    if (typeof parsed === "string") return parsed;
 
     if (
       parsed &&
@@ -76,7 +72,6 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
     if (!supabaseUrl || !anonKey || !serviceRoleKey) {
-      console.error("Supabase URL or required API key is missing.");
       return respond(
         { error: "Required Supabase keys are missing." },
         500
@@ -98,11 +93,7 @@ Deno.serve(async (req) => {
       error: authError,
     } = await authClient.auth.getUser();
 
-    if (authError || !owner) {
-      return respond({ error: "Invalid login session." }, 401);
-    }
-
-    if (owner.id !== OWNER_ID) {
+    if (authError || !owner || owner.id !== OWNER_ID) {
       return respond(
         { error: "Only the store owner can invite staff." },
         403
@@ -117,10 +108,6 @@ Deno.serve(async (req) => {
       return respond({ error: "Invalid request body." }, 400);
     }
 
-    if (!body || typeof body !== "object") {
-      return respond({ error: "Invalid request body." }, 400);
-    }
-
     const email =
       typeof body.email === "string"
         ? body.email.trim().toLowerCase()
@@ -129,10 +116,7 @@ Deno.serve(async (req) => {
     const role = body.role;
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return respond(
-        { error: "Please enter a valid email address." },
-        400
-      );
+      return respond({ error: "Invalid email address." }, 400);
     }
 
     if (
@@ -142,7 +126,7 @@ Deno.serve(async (req) => {
     ) {
       return respond({ error: "Invalid staff role." }, 400);
     }
-    
+
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: {
         persistSession: false,
@@ -150,26 +134,78 @@ Deno.serve(async (req) => {
       },
     });
 
-    const { data: invitation, error: inviteError } =
-      await adminClient.auth.admin.inviteUserByEmail(email, {
-        redirectTo: INVITE_REDIRECT,
-      });
+    let existingUser = null;
+    let page = 1;
+    const perPage = 1000;
 
-    if (inviteError || !invitation?.user) {
-      console.error("Staff invitation failed:", inviteError);
+    while (!existingUser) {
+      const { data, error } =
+        await adminClient.auth.admin.listUsers({
+          page,
+          perPage,
+        });
 
-      return respond(
-        {
-          error: inviteError?.message || "Invitation failed.",
-        },
-        400
-      );
+      if (error) throw error;
+
+      existingUser =
+        data.users.find(
+          (user) => user.email?.toLowerCase() === email
+        ) ?? null;
+
+      if (data.users.length < perPage) break;
+      page++;
+    }
+
+    let staffUser = existingUser;
+
+    if (!staffUser) {
+      const { data, error } =
+        await adminClient.auth.admin.inviteUserByEmail(email, {
+          redirectTo: INVITE_REDIRECT,
+        });
+
+      if (error || !data.user) {
+        return respond(
+          { error: error?.message || "Invitation failed." },
+          400
+        );
+      }
+
+      staffUser = data.user;
+    } else {
+      const { data: existingRole, error: roleError } =
+        await adminClient
+          .from("staff_roles")
+          .select("user_id, role")
+          .eq("user_id", staffUser.id)
+          .maybeSingle();
+
+      if (roleError) {
+        throw roleError;
+      }
+
+      if (existingRole) {
+        return respond({
+          success: true,
+          message:
+            "Existing staff account found. Existing role was preserved. No new invitation was sent.",
+          email,
+          role: existingRole.role,
+        });
+      }
+
+      return respond({
+        success: false,
+        message:
+          "An existing account was found without a staff role. No invitation or role change was made. Please review this account manually.",
+        email,
+      }, 409);
     }
 
     const { error: insertError } = await adminClient
       .from("staff_roles")
       .insert({
-        user_id: invitation.user.id,
+        user_id: staffUser.id,
         role,
         created_by: owner.id,
       });
@@ -177,20 +213,10 @@ Deno.serve(async (req) => {
     if (insertError) {
       console.error("Staff role insert failed:", insertError);
 
-      const { error: deleteError } =
-        await adminClient.auth.admin.deleteUser(
-          invitation.user.id
-        );
-
-      if (deleteError) {
-        console.error("Invitation rollback failed:", deleteError);
-      }
+      await adminClient.auth.admin.deleteUser(staffUser.id);
 
       return respond(
-        {
-          error:
-            insertError.message || "Could not save staff role.",
-        },
+        { error: insertError.message },
         400
       );
     }
@@ -209,10 +235,9 @@ Deno.serve(async (req) => {
         error:
           error instanceof Error
             ? error.message
-            : "An unexpected server error occurred.",
+            : "Unexpected server error.",
       },
       500
     );
   }
 });
-          
