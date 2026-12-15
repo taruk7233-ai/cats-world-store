@@ -22,7 +22,7 @@ export default function AdminLogin() {
   const [role, setRole] = useState<StaffRole | null>(null);
   const [message, setMessage] = useState("");
 
-  async function checkAccess(userId: string) {
+  async function checkAccess(userId: string): Promise<boolean> {
     if (userId === OWNER_ID) {
       setRole("owner");
       setIsAdmin(true);
@@ -35,6 +35,22 @@ export default function AdminLogin() {
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (error) {
+      setIsAdmin(false);
+      setRole(null);
+      setMessage(
+        `Database permission error: ${error.message} (Code: ${error.code})`
+      );
+      return false;
+    }
+
+    if (!data) {
+      setIsAdmin(false);
+      setRole(null);
+      setMessage("No staff role record found for this account.");
+      return false;
+    }
+
     const allowedRoles: StaffRole[] = [
       "owner",
       "full_admin",
@@ -42,14 +58,16 @@ export default function AdminLogin() {
       "moderator",
     ];
 
-    if (error || !data || !allowedRoles.includes(data.role as StaffRole)) {
-      setRole(null);
+    if (!allowedRoles.includes(data.role as StaffRole)) {
       setIsAdmin(false);
+      setRole(null);
+      setMessage(`Invalid staff role: ${data.role}`);
       return false;
     }
 
     setRole(data.role as StaffRole);
     setIsAdmin(true);
+    setMessage("");
     return true;
   }
 
@@ -57,11 +75,13 @@ export default function AdminLogin() {
     let active = true;
 
     async function checkLogin() {
-      const { data } = await supabase.auth.getUser();
+      const { data, error } = await supabase.auth.getUser();
 
       if (!active) return;
 
-      if (data.user) {
+      if (error) {
+        setMessage(`Session error: ${error.message}`);
+      } else if (data.user) {
         await checkAccess(data.user.id);
       }
 
@@ -80,27 +100,39 @@ export default function AdminLogin() {
     setSubmitting(true);
     setMessage("");
 
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
 
-    if (error || !data.user) {
-      setMessage("Login failed. Check your email and password.");
+      if (error) {
+        setMessage(`Login error: ${error.message}`);
+        setSubmitting(false);
+        return;
+      }
+
+      if (!data.user) {
+        setMessage("Login failed: User information was not returned.");
+        setSubmitting(false);
+        return;
+      }
+
+      const authorized = await checkAccess(data.user.id);
+
+      if (!authorized) {
+        await supabase.auth.signOut();
+        setSubmitting(false);
+        return;
+      }
+
       setSubmitting(false);
-      return;
-    }
-
-    const authorized = await checkAccess(data.user.id);
-
-    if (!authorized) {
-      await supabase.auth.signOut();
-      setMessage("Access denied. You are not an authorized staff member.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unexpected login error."
+      );
       setSubmitting(false);
-      return;
     }
-
-    setSubmitting(false);
   }
 
   async function handleLogout() {
@@ -191,9 +223,9 @@ export default function AdminLogin() {
             </div>
 
             {message && (
-              <p className="text-sm text-red-600 text-center">
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 break-words">
                 {message}
-              </p>
+              </div>
             )}
 
             <button
@@ -201,7 +233,7 @@ export default function AdminLogin() {
               disabled={submitting}
               className="w-full rounded-xl bg-[#7b263c] py-3 text-white font-semibold disabled:opacity-50"
             >
-              {submitting ? "Logging in..." : "Login to Admin"}
+              {submitting ? "Checking Access..." : "Login to Admin"}
             </button>
           </form>
         )}
