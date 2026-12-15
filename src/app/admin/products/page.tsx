@@ -49,10 +49,13 @@ export default function ProductsPage() {
   const [message, setMessage] = useState("");
   const [isOwner, setIsOwner] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
+
   const [categoryName, setCategoryName] = useState("");
   const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
   const [categorySaving, setCategorySaving] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
+  const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
 
   useEffect(() => {
     initialize();
@@ -113,6 +116,7 @@ export default function ProductsPage() {
 
   function editProduct(product: Product) {
     setEditingId(product.id);
+
     setForm({
       name: product.name,
       description: product.description || "",
@@ -122,6 +126,7 @@ export default function ProductsPage() {
       stock: String(product.stock),
       is_active: product.is_active,
     });
+
     setImageFile(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -180,11 +185,18 @@ export default function ProductsPage() {
 
       if (result.error) throw result.error;
 
-      setMessage(editingId ? "Product updated successfully!" : "Product added successfully!");
+      setMessage(
+        editingId
+          ? "Product updated successfully!"
+          : "Product added successfully!"
+      );
+
       resetForm();
       await loadProducts();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Something went wrong.");
+      setMessage(
+        error instanceof Error ? error.message : "Something went wrong."
+      );
     } finally {
       setSaving(false);
     }
@@ -231,7 +243,9 @@ export default function ProductsPage() {
     }
 
     if (editingCategoryId) {
-      const oldCategory = categories.find((c) => c.id === editingCategoryId);
+      const oldCategory = categories.find(
+        (category) => category.id === editingCategoryId
+      );
 
       if (!oldCategory) {
         setCategorySaving(false);
@@ -273,11 +287,16 @@ export default function ProductsPage() {
 
     setCategoryName("");
     setEditingCategoryId(null);
+
     await Promise.all([loadCategories(), loadProducts()]);
     setCategorySaving(false);
   }
 
-  async function deleteCategory(category: Category) {
+  async function confirmDeleteCategory() {
+    if (!deletingCategory || !isOwner) return;
+
+    const category = deletingCategory;
+
     const usedCount = products.filter(
       (product) => product.category === category.name
     ).length;
@@ -286,10 +305,11 @@ export default function ProductsPage() {
       setMessage(
         `Cannot delete "${category.name}". ${usedCount} product(s) still use this category. Reassign those products first.`
       );
+      setDeletingCategory(null);
       return;
     }
 
-    if (!confirm(`Delete category "${category.name}"?`)) return;
+    setDeleteLoading(true);
 
     const { error } = await supabase
       .from("product_categories")
@@ -298,15 +318,17 @@ export default function ProductsPage() {
 
     if (error) {
       setMessage("Category delete failed: " + error.message);
-      return;
+    } else {
+      setMessage("Category deleted successfully.");
+      if (editingCategoryId === category.id) {
+        setEditingCategoryId(null);
+        setCategoryName("");
+      }
+      await loadCategories();
     }
 
-    setMessage("Category deleted successfully.");
-    if (editingCategoryId === category.id) {
-      setEditingCategoryId(null);
-      setCategoryName("");
-    }
-    await loadCategories();
+    setDeleteLoading(false);
+    setDeletingCategory(null);
   }
 
   const filteredProducts = products.filter((product) => {
@@ -341,6 +363,7 @@ export default function ProductsPage() {
   return (
     <main className="min-h-screen bg-[#faf7f2] p-4 md:p-8 text-[#302329]">
       <div className="max-w-7xl mx-auto space-y-7">
+
         <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <p className="text-xs tracking-[0.25em] text-[#9b6574] font-bold">
@@ -392,6 +415,7 @@ export default function ProductsPage() {
                 placeholder="Enter category name"
                 className="flex-1 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
               />
+
               <button
                 onClick={saveCategory}
                 disabled={categorySaving}
@@ -403,6 +427,7 @@ export default function ProductsPage() {
                   ? "Save Changes"
                   : "Add Category"}
               </button>
+
               {editingCategoryId && (
                 <button
                   onClick={() => {
@@ -419,7 +444,7 @@ export default function ProductsPage() {
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {categories.map((category) => {
                 const count = products.filter(
-                  (p) => p.category === category.name
+                  (product) => product.category === category.name
                 ).length;
 
                 return (
@@ -433,21 +458,35 @@ export default function ProductsPage() {
                         {count} product(s)
                       </p>
                     </div>
+
                     <div className="flex gap-2 shrink-0">
                       <button
                         onClick={() => {
                           setEditingCategoryId(category.id);
                           setCategoryName(category.name);
                         }}
-                        className="text-sm text-[#741c35] font-semibold"
+                        title="Edit category"
+                        aria-label={`Edit ${category.name}`}
+                        className="w-9 h-9 flex items-center justify-center rounded-lg bg-[#f5e9ed] text-[#741c35] hover:bg-[#ead6dc] transition"
                       >
-                        Edit
+                        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                        </svg>
                       </button>
+
                       <button
-                        onClick={() => deleteCategory(category)}
-                        className="text-sm text-red-600 font-semibold"
+                        onClick={() => setDeletingCategory(category)}
+                        title="Delete category"
+                        aria-label={`Delete ${category.name}`}
+                        className="w-9 h-9 flex items-center justify-center rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition"
                       >
-                        Delete
+                        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M3 6h18" />
+                          <path d="M8 6V4h8v2" />
+                          <path d="m19 6-1 14H6L5 6" />
+                          <path d="M10 11v5M14 11v5" />
+                        </svg>
                       </button>
                     </div>
                   </div>
@@ -624,6 +663,7 @@ export default function ProductsPage() {
                   ? "Save Product Changes"
                   : "Add Product"}
               </button>
+
               {editingId && (
                 <button
                   type="button"
@@ -742,6 +782,73 @@ export default function ProductsPage() {
           )}
         </section>
       </div>
+
+      {deletingCategory && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          onClick={() => !deleteLoading && setDeletingCategory(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-category-title"
+            className="w-full max-w-md rounded-3xl bg-white p-6 md:p-8 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+              <svg
+                viewBox="0 0 24 24"
+                className="h-8 w-8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 6h18" />
+                <path d="M8 6V4h8v2" />
+                <path d="m19 6-1 14H6L5 6" />
+                <path d="M10 11v5M14 11v5" />
+              </svg>
+            </div>
+
+            <h2
+              id="delete-category-title"
+              className="mt-5 text-center text-xl font-bold text-[#302329]"
+            >
+              Delete Category?
+            </h2>
+
+            <p className="mt-3 text-center text-sm leading-6 text-gray-500">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-bold text-[#741c35]">
+                {deletingCategory.name}
+              </span>
+              ? This action cannot be undone.
+            </p>
+
+            <div className="mt-7 flex flex-col-reverse sm:flex-row gap-3">
+              <button
+                type="button"
+                disabled={deleteLoading}
+                onClick={() => setDeletingCategory(null)}
+                className="flex-1 rounded-xl border border-gray-200 px-5 py-3 font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                disabled={deleteLoading}
+                onClick={confirmDeleteCategory}
+                className="flex-1 rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleteLoading ? "Deleting..." : "Delete Permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
