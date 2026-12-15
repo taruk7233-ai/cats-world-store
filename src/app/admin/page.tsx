@@ -13,21 +13,22 @@ const supabase = createClient(
 
 type StaffRole = "owner" | "full_admin" | "manager" | "moderator";
 
+const allowedRoles: StaffRole[] = [
+  "owner",
+  "full_admin",
+  "manager",
+  "moderator",
+];
+
 export default function AdminLogin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [role, setRole] = useState<StaffRole | null>(null);
   const [message, setMessage] = useState("");
 
   async function checkAccess(userId: string): Promise<boolean> {
-    if (userId === OWNER_ID) {
-      setRole("owner");
-      setIsAdmin(true);
-      return true;
-    }
+    if (userId === OWNER_ID) return true;
 
     const { data, error } = await supabase
       .from("staff_roles")
@@ -36,8 +37,6 @@ export default function AdminLogin() {
       .maybeSingle();
 
     if (error) {
-      setIsAdmin(false);
-      setRole(null);
       setMessage(
         `Database permission error: ${error.message} (Code: ${error.code})`
       );
@@ -45,29 +44,15 @@ export default function AdminLogin() {
     }
 
     if (!data) {
-      setIsAdmin(false);
-      setRole(null);
       setMessage("No staff role record found for this account.");
       return false;
     }
 
-    const allowedRoles: StaffRole[] = [
-      "owner",
-      "full_admin",
-      "manager",
-      "moderator",
-    ];
-
     if (!allowedRoles.includes(data.role as StaffRole)) {
-      setIsAdmin(false);
-      setRole(null);
       setMessage(`Invalid staff role: ${data.role}`);
       return false;
     }
 
-    setRole(data.role as StaffRole);
-    setIsAdmin(true);
-    setMessage("");
     return true;
   }
 
@@ -81,8 +66,21 @@ export default function AdminLogin() {
 
       if (error) {
         setMessage(`Session error: ${error.message}`);
-      } else if (data.user) {
-        await checkAccess(data.user.id);
+        setLoading(false);
+        return;
+      }
+
+      if (data.user) {
+        const authorized = await checkAccess(data.user.id);
+
+        if (!active) return;
+
+        if (authorized) {
+          window.location.replace("/admin/dashboard");
+          return;
+        }
+
+        await supabase.auth.signOut();
       }
 
       if (active) setLoading(false);
@@ -113,7 +111,7 @@ export default function AdminLogin() {
       }
 
       if (!data.user) {
-        setMessage("Login failed: User information was not returned.");
+        setMessage("Login failed. User information not found.");
         setSubmitting(false);
         return;
       }
@@ -126,22 +124,13 @@ export default function AdminLogin() {
         return;
       }
 
-      setSubmitting(false);
+      window.location.replace("/admin/dashboard");
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "Unexpected login error."
       );
       setSubmitting(false);
     }
-  }
-
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    setIsAdmin(false);
-    setRole(null);
-    setEmail("");
-    setPassword("");
-    setMessage("");
   }
 
   if (loading) {
@@ -162,81 +151,53 @@ export default function AdminLogin() {
           <p className="text-gray-500 mt-2">Admin Control Panel</p>
         </div>
 
-        {isAdmin ? (
-          <div className="text-center space-y-5">
-            <h2 className="text-2xl font-bold text-[#7b263c]">
-              Welcome, {role === "owner" ? "Owner" : "Staff"}!
-            </h2>
+        <form onSubmit={handleLogin} className="space-y-5">
+          <h2 className="text-xl font-bold text-center text-gray-800">
+            Admin Login
+          </h2>
 
-            <p className="text-gray-600">
-              You are successfully logged in.
-            </p>
-
-            <div className="rounded-xl bg-[#fff4ef] p-5 text-left">
-              <p className="font-semibold text-[#7b263c]">
-                Admin Dashboard
-              </p>
-              <p className="text-sm text-gray-600 mt-2">
-                Your assigned role: {role}
-              </p>
-            </div>
-
-            <button
-              onClick={handleLogout}
-              className="w-full rounded-xl bg-[#7b263c] py-3 text-white font-semibold"
-            >
-              Logout
-            </button>
+          <div>
+            <label className="block text-sm font-medium mb-2 text-gray-700">
+              Gmail
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Enter your staff Gmail"
+              className="w-full rounded-xl border border-gray-300 p-3 outline-none focus:border-[#7b263c] text-black"
+            />
           </div>
-        ) : (
-          <form onSubmit={handleLogin} className="space-y-5">
-            <h2 className="text-xl font-bold text-center text-gray-800">
-              Admin Login
-            </h2>
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Gmail
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your staff Gmail"
-                className="w-full rounded-xl border border-gray-300 p-3 outline-none focus:border-[#7b263c] text-black"
-              />
+          <div>
+            <label className="block text-sm font-medium mb-2 text-gray-700">
+              Password
+            </label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="w-full rounded-xl border border-gray-300 p-3 outline-none focus:border-[#7b263c] text-black"
+            />
+          </div>
+
+          {message && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 break-words">
+              {message}
             </div>
+          )}
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full rounded-xl border border-gray-300 p-3 outline-none focus:border-[#7b263c] text-black"
-              />
-            </div>
-
-            {message && (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 break-words">
-                {message}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#7b263c] py-3 text-white font-semibold disabled:opacity-50"
-            >
-              {submitting ? "Checking Access..." : "Login to Admin"}
-            </button>
-          </form>
-        )}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-xl bg-[#7b263c] py-3 text-white font-semibold disabled:opacity-50"
+          >
+            {submitting ? "Checking Access..." : "Login to Admin"}
+          </button>
+        </form>
 
         <p className="text-center text-xs text-gray-400 mt-7">
           © 2026 Cat&apos;s World. Admin Access Only.
