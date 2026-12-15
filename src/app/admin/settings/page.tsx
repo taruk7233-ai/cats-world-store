@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const supabase = createClient(
@@ -12,6 +12,7 @@ const supabase = createClient(
 const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
 
 type Settings = {
+  id: number;
   store_name: string;
   logo_url: string;
   contact_email: string;
@@ -22,7 +23,8 @@ type Settings = {
   is_store_open: boolean;
 };
 
-const defaultSettings: Settings = {
+const initialSettings: Settings = {
+  id: 1,
   store_name: "Cat's World",
   logo_url: "",
   contact_email: "",
@@ -33,44 +35,29 @@ const defaultSettings: Settings = {
   is_store_open: true,
 };
 
+const buttonClass =
+  "inline-flex items-center justify-center rounded-xl bg-[#741f35] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#5c1729] disabled:cursor-not-allowed disabled:opacity-50";
+
+const inputClass =
+  "mt-2 w-full rounded-xl border border-[#e7d9d5] bg-white px-4 py-3 text-sm text-[#38252a] outline-none transition focus:border-[#741f35] focus:ring-2 focus:ring-[#741f35]/10";
+
+const labelClass = "text-sm font-semibold text-[#482d34]";
+
 export default function SettingsPage() {
-  const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [settings, setSettings] = useState<Settings>(initialSettings);
+  const [original, setOriginal] = useState<Settings>(initialSettings);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [allowed, setAllowed] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     loadSettings();
   }, []);
-
-  async function checkPermission() {
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      throw new Error("Please log in to access Settings.");
-    }
-
-    if (user.id === OWNER_ID) return true;
-
-    const { data: staff, error: roleError } = await supabase
-      .from("staff_roles")
-      .select("role")
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    if (roleError) throw roleError;
-
-    if (staff?.role !== "full_admin") {
-      throw new Error("You do not have permission to access Settings.");
-    }
-
-    return true;
-  }
 
   async function loadSettings() {
     setLoading(true);
@@ -78,33 +65,51 @@ export default function SettingsPage() {
     setMessage("");
 
     try {
-      await checkPermission();
-      setAllowed(true);
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
 
-      const { data, error: fetchError } = await supabase
+      if (userError || !userData.user) {
+        setError("Please login to access Settings.");
+        setLoading(false);
+        return;
+      }
+
+      const userId = userData.user.id;
+      let allowed = userId === OWNER_ID;
+
+      if (!allowed) {
+        const { data: roleData, error: roleError } = await supabase
+          .from("staff_roles")
+          .select("role")
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (roleError) throw roleError;
+        allowed = roleData?.role === "full_admin";
+      }
+
+      if (!allowed) {
+        setAuthorized(false);
+        setLoading(false);
+        return;
+      }
+
+      setAuthorized(true);
+
+      const { data, error: settingsError } = await supabase
         .from("store_settings")
         .select("*")
         .eq("id", 1)
         .single();
 
-      if (fetchError) throw fetchError;
+      if (settingsError) throw settingsError;
 
-      setSettings({
-        store_name: data.store_name ?? defaultSettings.store_name,
-        logo_url: data.logo_url ?? "",
-        contact_email: data.contact_email ?? "",
-        contact_phone: data.contact_phone ?? "",
-        whatsapp_number: data.whatsapp_number ?? "",
-        delivery_fee: Number(data.delivery_fee ?? 20),
-        free_delivery_threshold: Number(
-          data.free_delivery_threshold ?? 199
-        ),
-        is_store_open: Boolean(data.is_store_open),
-      });
+      const loaded = { ...initialSettings, ...data } as Settings;
+      setSettings(loaded);
+      setOriginal(loaded);
     } catch (err) {
-      setAllowed(false);
       setError(
-        err instanceof Error ? err.message : "Unable to load Settings."
+        err instanceof Error ? err.message : "Could not load settings."
       );
     } finally {
       setLoading(false);
@@ -121,42 +126,71 @@ export default function SettingsPage() {
     }));
   }
 
-  async function saveSettings() {
-    setSaving(true);
-    setMessage("");
+  async function uploadLogo(file?: File) {
+    if (!file) return;
+
     setError("");
+    setMessage("");
+
+    if (!file.type.startsWith("image/")) {
+      setError("Please select an image file.");
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Logo image must be smaller than 5 MB.");
+      return;
+    }
+
+    setUploading(true);
 
     try {
-      await checkPermission();
+      const extension = file.name.split(".").pop() || "png";
+      const filePath = `store-logo/${Date.now()}.${extension}`;
 
-      if (!settings.store_name.trim()) {
-        throw new Error("Store name is required.");
-      }
+      const { error: uploadError } = await supabase.storage
+        .from("product-images")
+        .upload(filePath, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
 
-      if (
-        !Number.isFinite(settings.delivery_fee) ||
-        settings.delivery_fee < 0
-      ) {
-        throw new Error("Enter a valid delivery fee.");
-      }
+      if (uploadError) throw uploadError;
 
-      if (
-        !Number.isFinite(settings.free_delivery_threshold) ||
-        settings.free_delivery_threshold < 0
-      ) {
-        throw new Error("Enter a valid free delivery threshold.");
-      }
+      const { data } = supabase.storage
+        .from("product-images")
+        .getPublicUrl(filePath);
 
+      updateField("logo_url", data.publicUrl);
+      setMessage("Logo uploaded. Click Save Changes to apply it.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Logo upload failed."
+      );
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function saveSettings() {
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    try {
       const { error: saveError } = await supabase
         .from("store_settings")
         .update({
-          store_name: settings.store_name.trim(),
-          logo_url: settings.logo_url.trim(),
-          contact_email: settings.contact_email.trim(),
-          contact_phone: settings.contact_phone.trim(),
-          whatsapp_number: settings.whatsapp_number.trim(),
-          delivery_fee: settings.delivery_fee,
-          free_delivery_threshold: settings.free_delivery_threshold,
+          store_name: settings.store_name,
+          logo_url: settings.logo_url,
+          contact_email: settings.contact_email,
+          contact_phone: settings.contact_phone,
+          whatsapp_number: settings.whatsapp_number,
+          delivery_fee: Number(settings.delivery_fee),
+          free_delivery_threshold: Number(
+            settings.free_delivery_threshold
+          ),
           is_store_open: settings.is_store_open,
           updated_at: new Date().toISOString(),
         })
@@ -164,170 +198,186 @@ export default function SettingsPage() {
 
       if (saveError) throw saveError;
 
+      setOriginal({ ...settings });
       setMessage("Settings saved successfully.");
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to save Settings."
+        err instanceof Error ? err.message : "Could not save settings."
       );
     } finally {
       setSaving(false);
     }
   }
 
+  function cancelChanges() {
+    setSettings({ ...original });
+    setError("");
+    setMessage("Changes have been cancelled.");
+  }
+
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#faf7f2] p-6">
-        <p className="py-20 text-center font-semibold text-[#651d32]">
-          Loading Settings...
-        </p>
+      <main className="min-h-screen bg-[#faf6f2] p-8 text-center text-[#741f35]">
+        Loading Settings...
       </main>
     );
   }
 
-  if (!allowed) {
+  if (!authorized) {
     return (
-      <main className="min-h-screen bg-[#faf7f2] p-6">
-        <div className="mx-auto mt-16 max-w-xl rounded-2xl border border-red-200 bg-white p-8 text-center shadow-sm">
-          <h1 className="text-2xl font-bold text-[#651d32]">
-            Settings Access
+      <main className="min-h-screen bg-[#faf6f2] p-6">
+        <div className="mx-auto mt-20 max-w-lg rounded-3xl border border-[#eadbd5] bg-white p-8 text-center shadow-sm">
+          <div className="text-4xl">🔒</div>
+          <h1 className="mt-4 text-2xl font-bold text-[#741f35]">
+            Access Restricted
           </h1>
-          <p className="mt-3 text-red-600">{error}</p>
-          <button
-            onClick={loadSettings}
-            className="mt-6 rounded-xl bg-[#651d32] px-6 py-3 font-semibold text-white"
-          >
-            Try Again
-          </button>
+          <p className="mt-3 text-sm text-[#806d70]">
+            Only the Owner and Full Admin can access Store Settings.
+          </p>
         </div>
       </main>
     );
   }
-
-  const inputClass =
-    "mt-2 w-full rounded-xl border border-[#e8dadd] bg-white px-4 py-3 text-sm text-gray-800 outline-none transition focus:border-[#8a304b] focus:ring-2 focus:ring-[#8a304b]/10";
 
   return (
-    <main className="min-h-screen bg-[#faf7f2] p-4 sm:p-6 lg:p-8">
+    <main className="min-h-screen bg-[#faf6f2] p-4 sm:p-8">
       <div className="mx-auto max-w-5xl">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#a16b78]">
-              Cat's World • Admin Control
-            </p>
-            <h1 className="mt-2 text-3xl font-bold text-[#651d32]">
-              Store Settings
-            </h1>
-            <p className="mt-2 text-sm text-gray-500">
-              Manage your store information and delivery preferences.
-            </p>
-          </div>
-
-          <button
-            onClick={loadSettings}
-            disabled={loading || saving}
-            className="rounded-xl border border-[#651d32] bg-white px-5 py-3 text-sm font-semibold text-[#651d32] hover:bg-[#f7edf0] disabled:opacity-50"
-          >
-            Reload Settings
-          </button>
+        <div className="mb-8">
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#a47a79]">
+            Cat's World • Administration
+          </p>
+          <h1 className="mt-2 text-3xl font-bold text-[#741f35] sm:text-4xl">
+            Store Settings
+          </h1>
+          <p className="mt-2 text-sm text-[#806d70]">
+            Manage your store identity, contact information and delivery rules.
+          </p>
         </div>
 
-        {message && (
-          <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-700">
-            {message}
-          </div>
-        )}
-
         {error && (
-          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             {error}
           </div>
         )}
 
+        {message && (
+          <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">
+            {message}
+          </div>
+        )}
+
         <div className="space-y-6">
-          <section className="rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm sm:p-7">
-            <h2 className="text-lg font-bold text-[#651d32]">
-              Store Information
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Basic identity of your online store.
-            </p>
-
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Store Name
-                <input
-                  className={inputClass}
-                  value={settings.store_name}
-                  onChange={(e) => updateField("store_name", e.target.value)}
-                  placeholder="Cat's World"
-                />
-              </label>
-
-              <label className="text-sm font-semibold text-gray-700">
-                Store Logo Image URL
-                <input
-                  className={inputClass}
-                  value={settings.logo_url}
-                  onChange={(e) => updateField("logo_url", e.target.value)}
-                  placeholder="https://example.com/logo.png"
-                />
-              </label>
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-[#741f35]">
+                Store Identity
+              </h2>
+              <p className="mt-1 text-sm text-[#907b7e]">
+                Customize your brand name and store logo.
+              </p>
             </div>
 
-            {settings.logo_url && (
-              <div className="mt-5">
-                <p className="mb-2 text-sm font-semibold text-gray-600">
-                  Logo Preview
-                </p>
-                <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-gray-50 p-2">
-                  <img
-                    src={settings.logo_url}
-                    alt="Store logo preview"
-                    className="max-h-full max-w-full object-contain"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
+            <div>
+              <label className={labelClass}>Store Name</label>
+              <input
+                className={inputClass}
+                value={settings.store_name}
+                onChange={(e) => updateField("store_name", e.target.value)}
+                placeholder="Cat's World"
+              />
+            </div>
+
+            <div className="mt-6">
+              <label className={labelClass}>Store Logo</label>
+
+              <div className="mt-3 flex flex-col items-center gap-5 rounded-2xl border border-dashed border-[#d9c2bd] bg-[#fcf9f6] p-6 sm:flex-row">
+                <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#eadbd5] bg-white">
+                  {settings.logo_url ? (
+                    <img
+                      src={settings.logo_url}
+                      alt="Store logo preview"
+                      className="h-full w-full object-contain p-2"
+                    />
+                  ) : (
+                    <span className="text-center text-xs text-[#a58b8d]">
+                      Logo Preview
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => uploadLogo(e.target.files?.[0])}
                   />
+
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {uploading ? "Uploading..." : "Upload Logo"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    onClick={() => updateField("logo_url", "")}
+                  >
+                    Remove Logo
+                  </button>
                 </div>
               </div>
-            )}
+
+              <p className="mt-2 text-xs text-[#9a8587]">
+                JPG, PNG, WEBP or other image formats. Maximum size: 5 MB.
+              </p>
+            </div>
           </section>
 
-          <section className="rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm sm:p-7">
-            <h2 className="text-lg font-bold text-[#651d32]">
-              Contact Information
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Customer support contact details.
-            </p>
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-[#741f35]">
+                Contact Information
+              </h2>
+              <p className="mt-1 text-sm text-[#907b7e]">
+                Set your store's contact details.
+              </p>
+            </div>
 
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Contact Email
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Contact Email</label>
                 <input
                   type="email"
                   className={inputClass}
                   value={settings.contact_email}
-                  onChange={(e) => updateField("contact_email", e.target.value)}
-                  placeholder="support@example.com"
+                  onChange={(e) =>
+                    updateField("contact_email", e.target.value)
+                  }
+                  placeholder="hello@example.com"
                 />
-              </label>
+              </div>
 
-              <label className="text-sm font-semibold text-gray-700">
-                Contact Phone
+              <div>
+                <label className={labelClass}>Contact Phone</label>
                 <input
-                  type="tel"
                   className={inputClass}
                   value={settings.contact_phone}
-                  onChange={(e) => updateField("contact_phone", e.target.value)}
+                  onChange={(e) =>
+                    updateField("contact_phone", e.target.value)
+                  }
                   placeholder="+966..."
                 />
-              </label>
+              </div>
 
-              <label className="text-sm font-semibold text-gray-700 sm:col-span-2">
-                WhatsApp Number
+              <div className="sm:col-span-2">
+                <label className={labelClass}>WhatsApp Number</label>
                 <input
-                  type="tel"
                   className={inputClass}
                   value={settings.whatsapp_number}
                   onChange={(e) =>
@@ -335,39 +385,44 @@ export default function SettingsPage() {
                   }
                   placeholder="+966..."
                 />
-              </label>
+                <p className="mt-2 text-xs text-[#9a8587]">
+                  Include your country code.
+                </p>
+              </div>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm sm:p-7">
-            <h2 className="text-lg font-bold text-[#651d32]">
-              Delivery Settings
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Configure delivery fees and free delivery offers.
-            </p>
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-[#741f35]">
+                Delivery Settings
+              </h2>
+              <p className="mt-1 text-sm text-[#907b7e]">
+                Configure delivery charges and free delivery threshold.
+              </p>
+            </div>
 
-            <div className="mt-6 grid gap-5 sm:grid-cols-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Delivery Fee (SAR)
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Delivery Fee (SAR)</label>
                 <input
                   type="number"
                   min="0"
-                  step="0.01"
                   className={inputClass}
                   value={settings.delivery_fee}
                   onChange={(e) =>
                     updateField("delivery_fee", Number(e.target.value))
                   }
                 />
-              </label>
+              </div>
 
-              <label className="text-sm font-semibold text-gray-700">
-                Free Delivery Threshold (SAR)
+              <div>
+                <label className={labelClass}>
+                  Free Delivery Above (SAR)
+                </label>
                 <input
                   type="number"
                   min="0"
-                  step="0.01"
                   className={inputClass}
                   value={settings.free_delivery_threshold}
                   onChange={(e) =>
@@ -377,67 +432,67 @@ export default function SettingsPage() {
                     )
                   }
                 />
-              </label>
+              </div>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm sm:p-7">
-            <h2 className="text-lg font-bold text-[#651d32]">
-              Store Availability
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Control whether your store is open for business.
-            </p>
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#faf7f2] p-5">
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
-                <p className="font-semibold text-[#651d32]">
-                  Store Status
-                </p>
-                <p className="mt-1 text-sm text-gray-500">
-                  {settings.is_store_open
-                    ? "Your store is marked as open."
-                    : "Your store is marked as closed."}
+                <h2 className="text-xl font-bold text-[#741f35]">
+                  Store Availability
+                </h2>
+                <p className="mt-1 text-sm text-[#907b7e]">
+                  Control whether your store is open or closed.
                 </p>
               </div>
 
               <button
                 type="button"
+                className={buttonClass}
                 onClick={() =>
                   updateField("is_store_open", !settings.is_store_open)
                 }
-                className={`rounded-full px-5 py-2.5 text-sm font-bold ${
-                  settings.is_store_open
-                    ? "bg-green-100 text-green-700"
-                    : "bg-red-100 text-red-700"
-                }`}
               >
-                {settings.is_store_open ? "OPEN" : "CLOSED"}
+                {settings.is_store_open ? "Store: Open" : "Store: Closed"}
               </button>
             </div>
           </section>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 pb-8">
-            <button
-              onClick={loadSettings}
-              disabled={saving}
-              className="rounded-xl border border-[#651d32] bg-white px-6 py-3 font-semibold text-[#651d32] hover:bg-[#f7edf0] disabled:opacity-50"
-            >
-              Cancel Changes
-            </button>
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={cancelChanges}
+                disabled={saving || uploading}
+              >
+                Cancel Changes
+              </button>
 
-            <button
-              onClick={saveSettings}
-              disabled={saving}
-              className="rounded-xl bg-[#651d32] px-8 py-3 font-semibold text-white shadow-sm hover:bg-[#4e1527] disabled:opacity-50"
-            >
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
-          </div>
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={loadSettings}
+                disabled={saving || uploading}
+              >
+                Reload Settings
+              </button>
+
+              <button
+                type="button"
+                className={buttonClass}
+                onClick={saveSettings}
+                disabled={saving || uploading}
+              >
+                {saving ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </section>
         </div>
 
-        <p className="pb-4 text-center text-xs text-gray-400">
-          Cat's World Admin • Store Settings
+        <p className="mt-6 text-center text-xs text-[#a18c8d]">
+          Cat's World • Store Control Center
         </p>
       </div>
     </main>
