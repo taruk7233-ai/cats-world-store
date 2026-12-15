@@ -33,14 +33,17 @@ type Order = {
 
 export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [draftStatuses, setDraftStatuses] = useState<Record<string, string>>({});
   const [role, setRole] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [updating, setUpdating] = useState("");
 
   async function loadOrders() {
     setLoading(true);
     setError("");
+    setSuccess("");
 
     try {
       const { data: { user }, error: authError } =
@@ -88,7 +91,15 @@ export default function OrdersPage() {
 
       if (ordersError) throw ordersError;
 
-      setOrders((data || []) as Order[]);
+      const loadedOrders = (data || []) as Order[];
+      setOrders(loadedOrders);
+
+      const drafts: Record<string, string> = {};
+      loadedOrders.forEach((order) => {
+        drafts[order.order_id] = order.status;
+      });
+      setDraftStatuses(drafts);
+
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not load orders."
@@ -102,14 +113,24 @@ export default function OrdersPage() {
     loadOrders();
   }, []);
 
-  async function updateStatus(orderId: string, newStatus: string) {
-    if (role === "moderator") {
-      setError("Moderator has view-only access.");
+  async function saveStatus(orderId: string) {
+    if (role === "moderator") return;
+
+    const newStatus = draftStatuses[orderId];
+    const currentOrder = orders.find(
+      (order) => order.order_id === orderId
+    );
+
+    if (!currentOrder || !newStatus) return;
+
+    if (newStatus === currentOrder.status) {
+      setSuccess("No status changes to save.");
       return;
     }
 
     setUpdating(orderId);
     setError("");
+    setSuccess("");
 
     const { error: updateError } = await supabase
       .from("orders")
@@ -126,12 +147,17 @@ export default function OrdersPage() {
             : order
         )
       );
+
+      setSuccess(`Order #${orderId} status updated successfully!`);
     }
 
     setUpdating("");
   }
 
-  function customerValue(customer: Record<string, any>, keys: string[]) {
+  function customerValue(
+    customer: Record<string, any>,
+    keys: string[]
+  ) {
     for (const key of keys) {
       if (customer?.[key]) return String(customer[key]);
     }
@@ -190,6 +216,12 @@ export default function OrdersPage() {
           </div>
         )}
 
+        {success && (
+          <div className="bg-green-50 border border-green-200 text-green-700 p-4 rounded-xl mb-5">
+            {success}
+          </div>
+        )}
+
         {orders.length === 0 ? (
           <div className="bg-white rounded-2xl p-10 text-center shadow-sm">
             <div className="text-5xl mb-4">📦</div>
@@ -202,6 +234,10 @@ export default function OrdersPage() {
           <div className="space-y-5">
             {orders.map((order) => {
               const customer = order.customer || {};
+              const selectedStatus =
+                draftStatuses[order.order_id] ?? order.status;
+
+              const hasChanges = selectedStatus !== order.status;
 
               return (
                 <article
@@ -292,10 +328,16 @@ export default function OrdersPage() {
                     </label>
 
                     <select
-                      value={order.status}
-                      disabled={role === "moderator" || updating === order.order_id}
+                      value={selectedStatus}
+                      disabled={
+                        role === "moderator" ||
+                        updating === order.order_id
+                      }
                       onChange={(e) =>
-                        updateStatus(order.order_id, e.target.value)
+                        setDraftStatuses((current) => ({
+                          ...current,
+                          [order.order_id]: e.target.value,
+                        }))
                       }
                       className="w-full border rounded-xl p-3 bg-white disabled:bg-gray-100"
                     >
@@ -306,9 +348,26 @@ export default function OrdersPage() {
                       ))}
                     </select>
 
-                    {updating === order.order_id && (
+                    {role !== "moderator" && (
+                      <button
+                        onClick={() => saveStatus(order.order_id)}
+                        disabled={
+                          !hasChanges ||
+                          updating === order.order_id
+                        }
+                        className="mt-3 w-full rounded-xl bg-[#781d35] text-white py-3 font-semibold disabled:bg-gray-300 disabled:text-gray-500"
+                      >
+                        {updating === order.order_id
+                          ? "Saving..."
+                          : hasChanges
+                          ? "Save Changes"
+                          : "No Changes to Save"}
+                      </button>
+                    )}
+
+                    {role === "moderator" && (
                       <p className="text-sm text-gray-500 mt-2">
-                        Updating...
+                        Moderator has view-only access.
                       </p>
                     )}
                   </div>
