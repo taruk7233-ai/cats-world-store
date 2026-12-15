@@ -1,22 +1,15 @@
 
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
 
-const CATEGORIES = [
-  "Cat Collars",
-  "Cat Toys",
-  "Cat Beds",
-  "Cat Clothing",
-  "Cat Accessories",
-  "Feeding Products",
-  "Grooming Products",
-  "Carriers",
-  "Other",
-];
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 type Product = {
   id: number;
@@ -27,7 +20,11 @@ type Product = {
   category: string | null;
   stock: number;
   is_active: boolean;
-  created_at: string;
+};
+
+type Category = {
+  id: number;
+  name: string;
 };
 
 const emptyForm = {
@@ -41,74 +38,81 @@ const emptyForm = {
 };
 
 export default function ProductsPage() {
-  const supabase = useMemo(() => {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    return url && key ? createClient(url, key) : null;
-  }, []);
-
   const [products, setProducts] = useState<Product[]>([]);
-  const [isOwner, setIsOwner] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [editing, setEditing] = useState<Product | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
-  const [form, setForm] = useState(emptyForm);
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("All");
+  const [categoryName, setCategoryName] = useState("");
+  const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
+  const [categorySaving, setCategorySaving] = useState(false);
+  const [showCategories, setShowCategories] = useState(false);
+
+  useEffect(() => {
+    initialize();
+  }, []);
+
+  async function initialize() {
+    setLoading(true);
+
+    const { data: userData } = await supabase.auth.getUser();
+
+    if (userData.user?.id === OWNER_ID) {
+      setIsOwner(true);
+    } else {
+      setMessage("Only the Owner can manage products and categories.");
+    }
+
+    await Promise.all([loadProducts(), loadCategories()]);
+    setLoading(false);
+  }
 
   async function loadProducts() {
-    if (!supabase) return;
-
     const { data, error } = await supabase
       .from("products")
       .select("*")
       .order("created_at", { ascending: false });
 
     if (error) {
-      setMessage(error.message);
-    } else {
-      setProducts((data || []) as Product[]);
+      setMessage("Products loading failed: " + error.message);
+      return;
     }
 
-    setLoading(false);
+    setProducts(data || []);
   }
 
-  useEffect(() => {
-    async function initialize() {
-      if (!supabase) {
-        setMessage("Supabase keys are missing.");
-        setLoading(false);
-        return;
-      }
+  async function loadCategories() {
+    const { data, error } = await supabase
+      .from("product_categories")
+      .select("*")
+      .order("name");
 
-      const { data } = await supabase.auth.getUser();
-
-      if (!data.user) {
-        setMessage("Please login to your Admin account.");
-        setLoading(false);
-        return;
-      }
-
-      setIsOwner(data.user.id === OWNER_ID);
-      await loadProducts();
+    if (error) {
+      setMessage("Categories loading failed: " + error.message);
+      return;
     }
 
-    initialize();
-  }, [supabase]);
+    setCategories(data || []);
+  }
+
+  function updateForm(field: string, value: string | boolean) {
+    setForm((previous) => ({ ...previous, [field]: value }));
+  }
 
   function resetForm() {
     setForm(emptyForm);
-    setEditing(null);
+    setEditingId(null);
     setImageFile(null);
-    setPreview("");
   }
 
-  function startEdit(product: Product) {
-    setEditing(product);
-
+  function editProduct(product: Product) {
+    setEditingId(product.id);
     setForm({
       name: product.name,
       description: product.description || "",
@@ -118,73 +122,38 @@ export default function ProductsPage() {
       stock: String(product.stock),
       is_active: product.is_active,
     });
-
     setImageFile(null);
-    setPreview(product.image_url || "");
-
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function changeImage(file: File | null) {
-    if (!file) return;
+  async function uploadImage() {
+    if (!imageFile) return form.image_url;
 
-    if (!file.type.startsWith("image/")) {
-      setMessage("Please select a valid image.");
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setMessage("Image must be smaller than 5 MB.");
-      return;
-    }
-
-    setImageFile(file);
-    setPreview(URL.createObjectURL(file));
-    setMessage("");
-  }
-
-  async function uploadImage(): Promise<string> {
-    if (!supabase || !imageFile) return "";
-
-    const extension =
-      imageFile.name.split(".").pop()?.toLowerCase() || "jpg";
-
-    const fileName =
-      `${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
+    const extension = imageFile.name.split(".").pop() || "jpg";
+    const fileName = `${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2)}.${extension}`;
 
     const { error } = await supabase.storage
       .from("product-images")
-      .upload(fileName, imageFile, {
-        contentType: imageFile.type,
-      });
+      .upload(fileName, imageFile, { upsert: false });
 
     if (error) throw error;
 
-    return supabase.storage
+    const { data } = supabase.storage
       .from("product-images")
-      .getPublicUrl(fileName).data.publicUrl;
+      .getPublicUrl(fileName);
+
+    return data.publicUrl;
   }
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function saveProduct(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (!supabase || !isOwner) return;
+    if (!isOwner) return;
 
-    const price = Number(form.price);
-    const stock = Number(form.stock);
-
-    if (!form.name.trim() || !form.category) {
-      setMessage("Product name and category are required.");
-      return;
-    }
-
-    if (!Number.isFinite(price) || price < 0) {
-      setMessage("Enter a valid product price.");
-      return;
-    }
-
-    if (!Number.isInteger(stock) || stock < 0) {
-      setMessage("Enter a valid stock quantity.");
+    if (!form.name.trim() || !form.price || !form.category) {
+      setMessage("Please fill in Product Name, Price and Category.");
       return;
     }
 
@@ -192,55 +161,37 @@ export default function ProductsPage() {
     setMessage("");
 
     try {
-      const imageUrl = imageFile
-        ? await uploadImage()
-        : form.image_url.trim();
+      const imageUrl = await uploadImage();
 
       const productData = {
         name: form.name.trim(),
         description: form.description.trim(),
-        price,
-        stock,
+        price: Number(form.price),
+        image_url: imageUrl,
         category: form.category,
-        image_url: imageUrl || null,
+        stock: Number(form.stock),
         is_active: form.is_active,
         updated_at: new Date().toISOString(),
       };
 
-      if (editing) {
-        const { error } = await supabase
-          .from("products")
-          .update(productData)
-          .eq("id", editing.id);
+      const result = editingId
+        ? await supabase.from("products").update(productData).eq("id", editingId)
+        : await supabase.from("products").insert(productData);
 
-        if (error) throw error;
+      if (result.error) throw result.error;
 
-        setMessage("Product updated successfully!");
-      } else {
-        const { error } = await supabase
-          .from("products")
-          .insert(productData);
-
-        if (error) throw error;
-
-        setMessage("New product added successfully!");
-      }
-
+      setMessage(editingId ? "Product updated successfully!" : "Product added successfully!");
       resetForm();
       await loadProducts();
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : "Something went wrong."
-      );
+      setMessage(error instanceof Error ? error.message : "Something went wrong.");
     } finally {
       setSaving(false);
     }
   }
 
   async function deleteProduct(product: Product) {
-    if (!supabase || !isOwner) return;
-
-    if (!window.confirm(`Delete ${product.name}?`)) return;
+    if (!confirm(`Delete "${product.name}" permanently?`)) return;
 
     const { error } = await supabase
       .from("products")
@@ -248,36 +199,114 @@ export default function ProductsPage() {
       .eq("id", product.id);
 
     if (error) {
-      setMessage(error.message);
+      setMessage("Delete failed: " + error.message);
       return;
     }
 
-    if (product.image_url) {
-      const marker = "/storage/v1/object/public/product-images/";
-      const index = product.image_url.indexOf(marker);
+    setMessage("Product deleted successfully.");
+    await loadProducts();
+  }
 
-      if (index !== -1) {
-        const path = decodeURIComponent(
-          product.image_url.slice(index + marker.length)
-        );
+  async function saveCategory() {
+    if (!isOwner || !categoryName.trim()) {
+      setMessage("Please enter a category name.");
+      return;
+    }
 
-        const { error: storageError } = await supabase.storage
-          .from("product-images")
-          .remove([path]);
+    setCategorySaving(true);
+    setMessage("");
 
-        if (storageError) {
-          setMessage("Product deleted, but image cleanup failed: " + storageError.message);
-        }
+    const cleanName = categoryName.trim();
+
+    if (
+      categories.some(
+        (category) =>
+          category.name.toLowerCase() === cleanName.toLowerCase() &&
+          category.id !== editingCategoryId
+      )
+    ) {
+      setMessage("This category already exists.");
+      setCategorySaving(false);
+      return;
+    }
+
+    if (editingCategoryId) {
+      const oldCategory = categories.find((c) => c.id === editingCategoryId);
+
+      if (!oldCategory) {
+        setCategorySaving(false);
+        return;
+      }
+
+      const { error: productError } = await supabase
+        .from("products")
+        .update({ category: cleanName })
+        .eq("category", oldCategory.name);
+
+      if (productError) {
+        setMessage("Could not update products: " + productError.message);
+        setCategorySaving(false);
+        return;
+      }
+
+      const { error } = await supabase
+        .from("product_categories")
+        .update({ name: cleanName })
+        .eq("id", editingCategoryId);
+
+      if (error) {
+        setMessage("Category update failed: " + error.message);
+      } else {
+        setMessage("Category renamed successfully.");
+      }
+    } else {
+      const { error } = await supabase
+        .from("product_categories")
+        .insert({ name: cleanName });
+
+      if (error) {
+        setMessage("Category add failed: " + error.message);
+      } else {
+        setMessage("New category added successfully.");
       }
     }
 
-    if (editing?.id === product.id) resetForm();
+    setCategoryName("");
+    setEditingCategoryId(null);
+    await Promise.all([loadCategories(), loadProducts()]);
+    setCategorySaving(false);
+  }
 
-    if (!message.includes("cleanup failed")) {
-      setMessage("Product deleted successfully!");
+  async function deleteCategory(category: Category) {
+    const usedCount = products.filter(
+      (product) => product.category === category.name
+    ).length;
+
+    if (usedCount > 0) {
+      setMessage(
+        `Cannot delete "${category.name}". ${usedCount} product(s) still use this category. Reassign those products first.`
+      );
+      return;
     }
 
-    await loadProducts();
+    if (!confirm(`Delete category "${category.name}"?`)) return;
+
+    const { error } = await supabase
+      .from("product_categories")
+      .delete()
+      .eq("id", category.id);
+
+    if (error) {
+      setMessage("Category delete failed: " + error.message);
+      return;
+    }
+
+    setMessage("Category deleted successfully.");
+    if (editingCategoryId === category.id) {
+      setEditingCategoryId(null);
+      setCategoryName("");
+    }
+    await loadCategories();
   }
 
   const filteredProducts = products.filter((product) => {
@@ -293,399 +322,425 @@ export default function ProductsPage() {
     return matchesSearch && matchesFilter;
   });
 
-  const activeCount = products.filter((p) => p.is_active).length;
-
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#faf6f2] text-[#70243a]">
-        Loading Products...
-      </div>
+      <main className="min-h-screen bg-[#faf7f2] flex items-center justify-center">
+        <p className="text-[#741c35] font-semibold">Loading Products...</p>
+      </main>
+    );
+  }
+
+  if (!isOwner) {
+    return (
+      <main className="min-h-screen bg-[#faf7f2] p-8">
+        <p className="text-red-700">{message || "Access denied."}</p>
+      </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#faf6f2] p-4 text-[#351722] md:p-8">
-      <div className="mx-auto max-w-7xl">
-
-        {/* Header */}
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#541d30] p-6 text-white shadow-lg">
+    <main className="min-h-screen bg-[#faf7f2] p-4 md:p-8 text-[#302329]">
+      <div className="max-w-7xl mx-auto space-y-7">
+        <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <p className="mb-2 text-xs font-semibold tracking-[0.25em] text-[#e5bdc6]">
-              CAT'S WORLD • ADMIN
+            <p className="text-xs tracking-[0.25em] text-[#9b6574] font-bold">
+              CAT’S WORLD • STORE CONTROL
             </p>
-            <h1 className="text-2xl font-bold md:text-3xl">
+            <h1 className="text-3xl md:text-4xl font-bold text-[#741c35] mt-2">
               Products Management
             </h1>
-            <p className="mt-2 text-sm text-[#f0dce1]">
-              Manage your store inventory and products.
+            <p className="text-sm text-gray-500 mt-2">
+              Manage your products, prices, images and categories.
             </p>
           </div>
 
-          <a
-            href="/admin/dashboard"
-            className="rounded-xl border border-white/40 px-5 py-3 text-sm font-semibold transition hover:bg-white hover:text-[#541d30]"
+          <button
+            onClick={() => setShowCategories(!showCategories)}
+            className="rounded-xl bg-[#741c35] text-white px-5 py-3 font-semibold hover:bg-[#571326] transition"
           >
-            ← Dashboard
-          </a>
+            {showCategories ? "Close Category Manager" : "Manage Categories"}
+          </button>
         </header>
 
-        {/* Message */}
         {message && (
-          <div className="mb-6 flex items-center justify-between rounded-xl border border-[#e6cbd2] bg-white p-4 text-sm shadow-sm">
-            <span>{message}</span>
-            <button onClick={() => setMessage("")} className="ml-3 text-lg">
-              ×
+          <div className="rounded-xl border border-[#ead6dc] bg-white p-4 text-sm text-[#741c35]">
+            {message}
+            <button
+              onClick={() => setMessage("")}
+              className="float-right font-bold"
+            >
+              ✕
             </button>
           </div>
         )}
 
-        {/* Statistics */}
-        <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
-          {[
-            { label: "Total Products", value: products.length, icon: "📦" },
-            { label: "Active Products", value: activeCount, icon: "✓" },
-            { label: "Inactive Products", value: products.length - activeCount, icon: "◉" },
-            { label: "Total Stock", value: products.reduce((sum, p) => sum + Number(p.stock), 0), icon: "🏷️" },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-2xl border border-[#ead9d5] bg-white p-5 shadow-sm"
-            >
-              <div className="mb-3 text-2xl">{stat.icon}</div>
-              <p className="text-2xl font-bold text-[#70243a]">
-                {stat.value}
-              </p>
-              <p className="mt-1 text-xs text-gray-500">{stat.label}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Add/Edit Form */}
-        {isOwner && (
-          <section className="mb-10 overflow-hidden rounded-2xl border border-[#ead9d5] bg-white shadow-sm">
-            <div className="border-b border-[#ead9d5] bg-[#fffaf7] p-5 md:px-7">
-              <h2 className="text-xl font-bold text-[#541d30]">
-                {editing ? "Edit Product" : "Add New Product"}
+        {showCategories && (
+          <section className="rounded-2xl bg-white border border-[#eee3e5] shadow-sm p-5 md:p-7 space-y-5">
+            <div>
+              <h2 className="text-xl font-bold text-[#741c35]">
+                Category Management
               </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                Enter product information below.
+              <p className="text-sm text-gray-500 mt-1">
+                Add, rename or remove your store categories.
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-6 p-5 md:p-7">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                value={categoryName}
+                onChange={(e) => setCategoryName(e.target.value)}
+                placeholder="Enter category name"
+                className="flex-1 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+              <button
+                onClick={saveCategory}
+                disabled={categorySaving}
+                className="rounded-xl bg-[#741c35] text-white px-6 py-3 font-semibold disabled:opacity-50"
+              >
+                {categorySaving
+                  ? "Saving..."
+                  : editingCategoryId
+                  ? "Save Changes"
+                  : "Add Category"}
+              </button>
+              {editingCategoryId && (
+                <button
+                  onClick={() => {
+                    setEditingCategoryId(null);
+                    setCategoryName("");
+                  }}
+                  className="rounded-xl border px-5 py-3"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
 
-              <div className="grid gap-5 md:grid-cols-2">
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Product Name *
-                  </label>
-                  <input
-                    required
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="Enter product name"
-                    className="w-full rounded-xl border border-[#e5d7d5] bg-[#fffdfb] p-3 outline-none focus:border-[#70243a]"
-                  />
-                </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {categories.map((category) => {
+                const count = products.filter(
+                  (p) => p.category === category.name
+                ).length;
 
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Category *
-                  </label>
-                  <select
-                    required
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className="w-full rounded-xl border border-[#e5d7d5] bg-[#fffdfb] p-3 outline-none focus:border-[#70243a]"
+                return (
+                  <div
+                    key={category.id}
+                    className="rounded-xl border border-[#eee3e5] p-4 flex items-center justify-between gap-3"
                   >
-                    <option value="">Select a category</option>
-                    {CATEGORIES.map((category) => (
-                      <option key={category} value={category}>
-                        {category}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Product Description
-                </label>
-                <textarea
-                  rows={3}
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  placeholder="Describe your product..."
-                  className="w-full rounded-xl border border-[#e5d7d5] bg-[#fffdfb] p-3 outline-none focus:border-[#70243a]"
-                />
-              </div>
-
-              <div className="grid gap-5 md:grid-cols-2">
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Price (SAR) *
-                  </label>
-                  <div className="flex overflow-hidden rounded-xl border border-[#e5d7d5]">
-                    <span className="bg-[#f7efec] px-4 py-3 font-semibold">
-                      SAR
-                    </span>
-                    <input
-                      required
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={form.price}
-                      onChange={(e) => setForm({ ...form, price: e.target.value })}
-                      placeholder="0.00"
-                      className="min-w-0 flex-1 p-3 outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Stock Quantity *
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={form.stock}
-                    onChange={(e) => setForm({ ...form, stock: e.target.value })}
-                    className="w-full rounded-xl border border-[#e5d7d5] bg-[#fffdfb] p-3 outline-none focus:border-[#70243a]"
-                  />
-                </div>
-              </div>
-
-              {/* Image Upload */}
-              <div className="rounded-2xl border border-dashed border-[#c9a6b0] bg-[#fffaf8] p-5">
-                <h3 className="mb-4 font-bold text-[#541d30]">
-                  Product Image
-                </h3>
-
-                <div className="grid gap-5 md:grid-cols-2">
-                  <div>
-                    <label className="mb-2 block text-sm font-semibold">
-                      Upload from Device
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => changeImage(e.target.files?.[0] || null)}
-                      className="w-full rounded-xl border border-[#e5d7d5] bg-white p-3 text-sm"
-                    />
-                    <p className="mt-2 text-xs text-gray-500">
-                      JPG, PNG or WEBP • Maximum 5 MB
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-semibold">
-                      Or Enter Image URL
-                    </label>
-                    <input
-                      type="url"
-                      value={form.image_url}
-                      onChange={(e) => {
-                        setForm({ ...form, image_url: e.target.value });
-                        if (!imageFile) setPreview(e.target.value);
-                      }}
-                      placeholder="https://example.com/image.jpg"
-                      className="w-full rounded-xl border border-[#e5d7d5] bg-white p-3 text-sm outline-none focus:border-[#70243a]"
-                    />
-                    <p className="mt-2 text-xs text-gray-500">
-                      Uploaded image takes priority over URL.
-                    </p>
-                  </div>
-                </div>
-
-                {preview && (
-                  <div className="mt-5 flex items-center gap-4 rounded-xl border border-[#ead9d5] bg-white p-3">
-                    <img
-                      src={preview}
-                      alt="Product preview"
-                      onError={() => setPreview("")}
-                      className="h-24 w-24 rounded-lg bg-[#faf6f2] object-contain"
-                    />
-                    <div>
-                      <p className="font-semibold">Image Preview</p>
-                      <p className="text-xs text-gray-500">
-                        This image will be used for your product.
+                    <div className="min-w-0">
+                      <p className="font-semibold truncate">{category.name}</p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        {count} product(s)
                       </p>
                     </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        onClick={() => {
+                          setEditingCategoryId(category.id);
+                          setCategoryName(category.name);
+                        }}
+                        className="text-sm text-[#741c35] font-semibold"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => deleteCategory(category)}
+                        className="text-sm text-red-600 font-semibold"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                )}
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-3 rounded-xl bg-[#faf6f2] p-4">
-                <input
-                  type="checkbox"
-                  checked={form.is_active}
-                  onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-                  className="h-5 w-5 accent-[#70243a]"
-                />
-                <div>
-                  <p className="text-sm font-semibold">Active Product</p>
-                  <p className="text-xs text-gray-500">
-                    Active products can be shown in your store.
-                  </p>
-                </div>
-              </label>
-
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-xl bg-[#70243a] px-7 py-3 font-bold text-white shadow-md transition hover:bg-[#541d30] disabled:opacity-50"
-                >
-                  {saving ? "Saving..." : editing ? "Save Changes" : "+ Add Product"}
-                </button>
-
-                {editing && (
-                  <button
-                    type="button"
-                    onClick={resetForm}
-                    className="rounded-xl border border-[#e5d7d5] px-7 py-3 font-semibold"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </form>
+                );
+              })}
+            </div>
           </section>
         )}
 
-        {/* Product List */}
-        <section>
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            { label: "Total Products", value: products.length },
+            { label: "Active Products", value: products.filter((p) => p.is_active).length },
+            { label: "Inactive Products", value: products.filter((p) => !p.is_active).length },
+            { label: "Categories", value: categories.length },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="bg-white rounded-2xl border border-[#eee3e5] p-5 shadow-sm"
+            >
+              <p className="text-xs text-gray-500">{stat.label}</p>
+              <p className="text-2xl md:text-3xl font-bold text-[#741c35] mt-2">
+                {stat.value}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        <section className="bg-white rounded-2xl border border-[#eee3e5] shadow-sm p-5 md:p-7">
+          <div className="mb-6">
+            <h2 className="text-xl font-bold text-[#741c35]">
+              {editingId ? "Edit Product" : "Add New Product"}
+            </h2>
+            <p className="text-sm text-gray-500 mt-1">
+              Add product details and upload a product image.
+            </p>
+          </div>
+
+          <form onSubmit={saveProduct} className="grid md:grid-cols-2 gap-5">
             <div>
-              <h2 className="text-xl font-bold text-[#541d30]">
-                Your Products
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                {filteredProducts.length} products found
+              <label className="block text-sm font-semibold mb-2">Product Name *</label>
+              <input
+                required
+                value={form.name}
+                onChange={(e) => updateForm("name", e.target.value)}
+                placeholder="Example: Luxury Cat Collar"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-2">Category *</label>
+              <select
+                required
+                value={form.category}
+                onChange={(e) => updateForm("category", e.target.value)}
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 bg-white outline-none focus:border-[#741c35]"
+              >
+                <option value="">Select Category</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.name}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+              {categories.length === 0 && (
+                <p className="text-xs text-red-600 mt-2">
+                  Add a category using Manage Categories first.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-2">Price (SAR) *</label>
+              <input
+                required
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.price}
+                onChange={(e) => updateForm("price", e.target.value)}
+                placeholder="35"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold mb-2">Stock Quantity</label>
+              <input
+                type="number"
+                min="0"
+                value={form.stock}
+                onChange={(e) => updateForm("stock", e.target.value)}
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-sm font-semibold mb-2">Description</label>
+              <textarea
+                rows={3}
+                value={form.description}
+                onChange={(e) => updateForm("description", e.target.value)}
+                placeholder="Write a short product description..."
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+            </div>
+
+            <div className="md:col-span-2 rounded-xl bg-[#faf7f2] p-4 space-y-4">
+              <div>
+                <p className="font-semibold text-sm">Product Image</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Upload from your device or enter a direct image URL.
+                </p>
+              </div>
+
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+                className="w-full text-sm"
+              />
+
+              <div className="text-center text-xs text-gray-400 font-semibold">
+                OR
+              </div>
+
+              <input
+                value={form.image_url}
+                onChange={(e) => {
+                  updateForm("image_url", e.target.value);
+                  setImageFile(null);
+                }}
+                placeholder="https://example.com/image.jpg"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+
+              {(imageFile || form.image_url) && (
+                <div className="flex items-center gap-3">
+                  <img
+                    src={imageFile ? URL.createObjectURL(imageFile) : form.image_url}
+                    alt="Product preview"
+                    className="w-20 h-20 rounded-xl object-cover border"
+                  />
+                  <p className="text-xs text-gray-500">
+                    {imageFile ? imageFile.name : "Image URL preview"}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="md:col-span-2 flex items-center gap-3">
+              <input
+                id="active"
+                type="checkbox"
+                checked={form.is_active}
+                onChange={(e) => updateForm("is_active", e.target.checked)}
+                className="w-4 h-4 accent-[#741c35]"
+              />
+              <label htmlFor="active" className="text-sm font-semibold">
+                Active — visible in the store
+              </label>
+            </div>
+
+            <div className="md:col-span-2 flex flex-col sm:flex-row gap-3 pt-2">
+              <button
+                type="submit"
+                disabled={saving || categories.length === 0}
+                className="rounded-xl bg-[#741c35] text-white px-7 py-3 font-bold hover:bg-[#571326] disabled:opacity-50"
+              >
+                {saving
+                  ? "Saving..."
+                  : editingId
+                  ? "Save Product Changes"
+                  : "Add Product"}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="rounded-xl border border-gray-200 px-7 py-3 font-semibold"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <section className="space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-[#741c35]">Your Products</h2>
+              <p className="text-sm text-gray-500">
+                {filteredProducts.length} product(s) found
               </p>
             </div>
 
-            <button
-              onClick={loadProducts}
-              className="rounded-xl border border-[#70243a] px-4 py-2 text-sm font-semibold text-[#70243a] hover:bg-[#f7efec]"
-            >
-              ↻ Refresh
-            </button>
-          </div>
-
-          <div className="mb-6 grid gap-3 md:grid-cols-2">
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search products..."
-              className="rounded-xl border border-[#e5d7d5] bg-white p-3 outline-none focus:border-[#70243a]"
-            />
-
-            <select
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              className="rounded-xl border border-[#e5d7d5] bg-white p-3 outline-none focus:border-[#70243a]"
-            >
-              <option>All</option>
-              <option>Active</option>
-              <option>Inactive</option>
-            </select>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search products..."
+                className="rounded-xl border border-gray-200 bg-white px-4 py-3 outline-none focus:border-[#741c35]"
+              />
+              <select
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                className="rounded-xl border border-gray-200 bg-white px-4 py-3"
+              >
+                <option>All</option>
+                <option>Active</option>
+                <option>Inactive</option>
+              </select>
+            </div>
           </div>
 
           {filteredProducts.length === 0 ? (
-            <div className="rounded-2xl border border-[#ead9d5] bg-white p-12 text-center">
-              <div className="mb-3 text-4xl">📦</div>
-              <h3 className="font-bold">No Products Found</h3>
-              <p className="mt-2 text-sm text-gray-500">
-                Add a product or change your search.
-              </p>
+            <div className="rounded-2xl bg-white border border-[#eee3e5] p-10 text-center text-gray-500">
+              No products found.
             </div>
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
               {filteredProducts.map((product) => (
                 <article
                   key={product.id}
-                  className="overflow-hidden rounded-2xl border border-[#ead9d5] bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
+                  className="bg-white rounded-2xl border border-[#eee3e5] shadow-sm overflow-hidden"
                 >
-                  <div className="relative flex h-56 items-center justify-center bg-[#f8f3ef]">
-                    {product.image_url ? (
-                      <img
-                        src={product.image_url}
-                        alt={product.name}
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <span className="text-sm text-gray-400">No Image Available</span>
-                    )}
+                  {product.image_url ? (
+                    <img
+                      src={product.image_url}
+                      alt={product.name}
+                      className="w-full h-48 object-cover bg-[#faf7f2]"
+                    />
+                  ) : (
+                    <div className="w-full h-48 bg-[#f4ecee] flex items-center justify-center text-[#a77b87]">
+                      No Image
+                    </div>
+                  )}
 
-                    <span
-                      className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-bold ${
-                        product.is_active
-                          ? "bg-green-100 text-green-700"
-                          : "bg-gray-200 text-gray-600"
-                      }`}
-                    >
-                      {product.is_active ? "Active" : "Inactive"}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3 p-5">
-                    <div>
-                      <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[#9b6877]">
-                        {product.category || "Uncategorized"}
-                      </p>
-                      <h3 className="text-lg font-bold text-[#541d30]">
-                        {product.name}
-                      </h3>
+                  <div className="p-5 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-bold text-lg">{product.name}</h3>
+                      <span
+                        className={`text-xs rounded-full px-3 py-1 font-semibold ${
+                          product.is_active
+                            ? "bg-green-50 text-green-700"
+                            : "bg-gray-100 text-gray-500"
+                        }`}
+                      >
+                        {product.is_active ? "Active" : "Inactive"}
+                      </span>
                     </div>
 
-                    <p className="line-clamp-2 min-h-10 text-sm text-gray-500">
-                      {product.description || "No description available."}
+                    <p className="text-xs text-[#9b6574] font-semibold">
+                      {product.category || "Uncategorized"}
                     </p>
 
-                    <div className="flex items-center justify-between border-t border-[#f0e7e3] pt-3">
+                    <p className="text-sm text-gray-500 line-clamp-2 min-h-10">
+                      {product.description || "No description added."}
+                    </p>
+
+                    <div className="flex items-center justify-between border-t border-gray-100 pt-3">
                       <div>
-                        <p className="text-xs text-gray-500">Selling Price</p>
-                        <p className="text-lg font-bold text-[#70243a]">
+                        <p className="text-xl font-bold text-[#741c35]">
                           SAR {Number(product.price).toFixed(2)}
                         </p>
+                        <p className="text-xs text-gray-500">
+                          Stock: {product.stock}
+                        </p>
                       </div>
-                      <div className="text-right">
-                        <p className="text-xs text-gray-500">Available Stock</p>
-                        <p className="font-bold">{product.stock} Units</p>
-                      </div>
-                    </div>
 
-                    {isOwner && (
-                      <div className="flex gap-2 pt-2">
+                      <div className="flex gap-2">
                         <button
-                          onClick={() => startEdit(product)}
-                          className="flex-1 rounded-xl bg-[#70243a] py-2.5 text-sm font-bold text-white hover:bg-[#541d30]"
+                          onClick={() => editProduct(product)}
+                          className="rounded-lg bg-[#f5e9ed] text-[#741c35] px-3 py-2 text-sm font-semibold"
                         >
-                          Edit Product
+                          Edit
                         </button>
                         <button
                           onClick={() => deleteProduct(product)}
-                          className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-600 hover:bg-red-50"
+                          className="rounded-lg bg-red-50 text-red-600 px-3 py-2 text-sm font-semibold"
                         >
                           Delete
                         </button>
                       </div>
-                    )}
+                    </div>
                   </div>
                 </article>
               ))}
             </div>
           )}
         </section>
-
-        <footer className="mt-12 border-t border-[#ead9d5] py-6 text-center text-xs text-gray-400">
-          CAT'S WORLD • PREMIUM PET STORE
-        </footer>
       </div>
     </main>
   );
