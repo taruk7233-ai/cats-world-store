@@ -237,6 +237,7 @@ export default function ProductsPage() {
   function openAddCategory() {
     setEditingCategory(null);
     setCategoryName("");
+    setMessage("");
     setCategoryModal(true);
   }
 
@@ -294,6 +295,8 @@ export default function ProductsPage() {
 
     await Promise.all([loadCategories(), loadProducts()]);
     setCategoryModal(false);
+    setEditingCategory(null);
+    setCategoryName("");
     setSaving(false);
   }
 
@@ -356,7 +359,7 @@ export default function ProductsPage() {
     "w-full rounded-xl border border-[#eadfdf] bg-white px-4 py-3 text-sm text-[#34272a] outline-none transition focus:border-[#791f39] focus:ring-2 focus:ring-[#791f39]/10";
 
   const buttonClass =
-    "rounded-xl bg-[#751d35] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#5d162a] disabled:cursor-not-allowed disabled:opacity-50";
+    "inline-flex items-center justify-center rounded-xl bg-[#751d35] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#5d162a] disabled:cursor-not-allowed disabled:opacity-50";
 
   if (loading) {
     return (
@@ -458,9 +461,10 @@ export default function ProductsPage() {
             </div>
 
             <button
-              onClick={() => setCategoryModal(true)}
-              className="rounded-xl border border-[#ead9dc] px-4 py-2.5 text-sm font-semibold text-[#751d35] transition hover:bg-[#fbf3f5]"
+              onClick={openAddCategory}
+              className={buttonClass}
             >
+              <span className="mr-2 text-lg">＋</span>
               Manage Categories
             </button>
           </div>
@@ -840,6 +844,7 @@ export default function ProductsPage() {
                 onClick={() => {
                   setCategoryModal(false);
                   setEditingCategory(null);
+                  setCategoryName("");
                 }}
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f8f2f0] text-xl text-[#765d61]"
               >
@@ -937,7 +942,11 @@ export default function ProductsPage() {
 
             <div className="border-t border-[#f0e8e5] p-4 text-right">
               <button
-                onClick={() => setCategoryModal(false)}
+                onClick={() => {
+                  setCategoryModal(false);
+                  setEditingCategory(null);
+                  setCategoryName("");
+                }}
                 className="rounded-xl border border-[#eadfdf] px-5 py-2.5 text-sm font-semibold text-[#765d61]"
               >
                 Close
