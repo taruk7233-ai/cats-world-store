@@ -22,8 +22,10 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [role, setRole] = useState("");
+  const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   useEffect(() => {
+    setCurrentDate(new Date());
     loadReports();
   }, []);
 
@@ -96,9 +98,15 @@ export default function ReportsPage() {
     ).length;
 
     const monthly = Array.from({ length: 6 }, (_, index) => {
-      const date = new Date();
-      date.setDate(1);
-      date.setMonth(date.getMonth() - (5 - index));
+      if (!currentDate) {
+        return { name: "", revenue: 0, count: 0 };
+      }
+
+      const date = new Date(
+        currentDate.getFullYear(),
+        currentDate.getMonth() - (5 - index),
+        1
+      );
 
       const monthOrders = orders.filter((order) => {
         const orderDate = new Date(order.created_at);
@@ -119,7 +127,7 @@ export default function ReportsPage() {
     });
 
     return { revenue, pending, completed, monthly };
-  }, [orders]);
+  }, [orders, currentDate]);
 
   const maxRevenue = Math.max(
     ...stats.monthly.map((month) => month.revenue),
@@ -129,7 +137,7 @@ export default function ReportsPage() {
   if (loading) {
     return (
       <main className="min-h-screen bg-[#faf7f2] p-6 text-[#651d32]">
-        <p className="text-center py-20 font-semibold">
+        <p className="py-20 text-center font-semibold">
           Loading Reports...
         </p>
       </main>
@@ -139,7 +147,7 @@ export default function ReportsPage() {
   if (error) {
     return (
       <main className="min-h-screen bg-[#faf7f2] p-6">
-        <div className="max-w-xl mx-auto mt-16 rounded-2xl border border-red-200 bg-white p-8 text-center shadow-sm">
+        <div className="mx-auto mt-16 max-w-xl rounded-2xl border border-red-200 bg-white p-8 text-center shadow-sm">
           <h1 className="text-2xl font-bold text-[#651d32]">
             Reports Access
           </h1>
@@ -186,35 +194,17 @@ export default function ReportsPage() {
 
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            {
-              label: "Total Revenue",
-              value: `${stats.revenue.toFixed(2)} SAR`,
-              icon: "﷼",
-            },
-            {
-              label: "Total Orders",
-              value: orders.length,
-              icon: "▤",
-            },
-            {
-              label: "Pending Orders",
-              value: stats.pending,
-              icon: "◷",
-            },
-            {
-              label: "Completed Orders",
-              value: stats.completed,
-              icon: "✓",
-            },
+            { label: "Total Revenue", value: `${stats.revenue.toFixed(2)} SAR`, icon: "﷼" },
+            { label: "Total Orders", value: orders.length, icon: "▤" },
+            { label: "Pending Orders", value: stats.pending, icon: "◷" },
+            { label: "Completed Orders", value: stats.completed, icon: "✓" },
           ].map((item) => (
             <div
               key={item.label}
               className="rounded-2xl border border-[#eee5e1] bg-white p-6 shadow-sm"
             >
               <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-gray-500">
-                  {item.label}
-                </p>
+                <p className="text-sm font-medium text-gray-500">{item.label}</p>
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f7edf0] text-lg font-bold text-[#8a304b]">
                   {item.icon}
                 </span>
@@ -227,19 +217,17 @@ export default function ReportsPage() {
         </section>
 
         <section className="mt-8 rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm sm:p-7">
-          <div className="mb-8">
-            <h2 className="text-xl font-bold text-[#651d32]">
-              Monthly Sales Overview
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Revenue from the last six months
-            </p>
-          </div>
+          <h2 className="text-xl font-bold text-[#651d32]">
+            Monthly Sales Overview
+          </h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Revenue from the last six months
+          </p>
 
-          <div className="flex h-64 items-end justify-around gap-3 border-b border-gray-100 pb-2">
-            {stats.monthly.map((month) => (
+          <div className="mt-8 flex h-64 items-end justify-around gap-3 border-b border-gray-100 pb-2">
+            {stats.monthly.map((month, index) => (
               <div
-                key={month.name}
+                key={`${month.name}-${index}`}
                 className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2"
               >
                 <span className="text-center text-xs font-semibold text-[#651d32]">
@@ -269,9 +257,7 @@ export default function ReportsPage() {
           <h2 className="text-xl font-bold text-[#651d32]">
             Recent Orders Summary
           </h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Latest 10 orders
-          </p>
+          <p className="mt-1 text-sm text-gray-500">Latest 10 orders</p>
 
           {orders.length === 0 ? (
             <div className="py-12 text-center text-gray-400">
@@ -284,9 +270,7 @@ export default function ReportsPage() {
                   <tr className="border-b border-gray-100 text-gray-500">
                     <th className="px-4 py-3 font-semibold">Date</th>
                     <th className="px-4 py-3 font-semibold">Order Status</th>
-                    <th className="px-4 py-3 text-right font-semibold">
-                      Total
-                    </th>
+                    <th className="px-4 py-3 text-right font-semibold">Total</th>
                   </tr>
                 </thead>
                 <tbody>
