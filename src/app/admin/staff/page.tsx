@@ -52,23 +52,40 @@ export default function StaffManagementPage() {
     setMessageType(type);
   };
 
+  // Load staff and retrieve their email addresses securely
+  // through the invite-staff Edge Function.
   const loadStaff = useCallback(async () => {
     setLoadingStaff(true);
 
-    const { data, error } = await supabase
-      .from("staff_roles")
-      .select("user_id, email, role, created_at")
-      .neq("user_id", OWNER_ID)
-      .order("created_at", { ascending: false });
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "invite-staff",
+        {
+          body: { action: "list" },
+        }
+      );
 
-    if (error) {
-      showMessage(error.message, "error");
+      if (error) {
+        throw new Error(error.message || "Could not load staff.");
+      }
+
+      if (!data?.success || !Array.isArray(data.staff)) {
+        throw new Error(data?.error || "Could not load staff list.");
+      }
+
+      const safeStaff = (data.staff as StaffMember[]).filter(
+        (member) => member.user_id !== OWNER_ID
+      );
+
+      setStaff(safeStaff);
+    } catch (error) {
+      showMessage(
+        error instanceof Error ? error.message : "Could not load staff.",
+        "error"
+      );
+    } finally {
       setLoadingStaff(false);
-      return;
     }
-
-    setStaff((data || []) as StaffMember[]);
-    setLoadingStaff(false);
   }, []);
 
   useEffect(() => {
@@ -103,11 +120,7 @@ export default function StaffManagementPage() {
 
       if (!active) return;
 
-      if (
-        roleError ||
-        !data ||
-        data.role !== "full_admin"
-      ) {
+      if (roleError || !data || data.role !== "full_admin") {
         setAuthorized(false);
         setChecking(false);
         return;
@@ -154,17 +167,11 @@ export default function StaffManagementPage() {
     setSending(true);
 
     try {
-      const { data: sessionData } =
-        await supabase.auth.getSession();
-
-      if (!sessionData.session) {
-        throw new Error("Your login session has expired.");
-      }
-
       const { data, error } = await supabase.functions.invoke(
         "invite-staff",
         {
           body: {
+            action: "invite",
             email: cleanEmail,
             role,
           },
@@ -190,9 +197,7 @@ export default function StaffManagementPage() {
       }
 
       if (!data?.success) {
-        throw new Error(
-          data?.error || "Invitation could not be sent."
-        );
+        throw new Error(data?.error || "Invitation could not be sent.");
       }
 
       showMessage(
@@ -205,9 +210,7 @@ export default function StaffManagementPage() {
       await loadStaff();
     } catch (error) {
       showMessage(
-        error instanceof Error
-          ? error.message
-          : "Something went wrong.",
+        error instanceof Error ? error.message : "Something went wrong.",
         "error"
       );
     } finally {
@@ -303,7 +306,6 @@ export default function StaffManagementPage() {
   return (
     <main className="min-h-screen bg-[#faf5ef] p-4 sm:p-8">
       <div className="mx-auto max-w-6xl">
-
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#a77b54]">
@@ -320,7 +322,7 @@ export default function StaffManagementPage() {
           <div className="rounded-xl border border-[#eaded2] bg-white px-4 py-3">
             <p className="text-xs text-gray-500">Your Role</p>
             <p className="font-bold text-[#6f1d35]">
-              {currentRole === "owner" ? "Owner" : "Full Admin"}
+              {currentRole === "owner" ? "👑 Owner" : "Full Admin"}
             </p>
           </div>
         </div>
@@ -384,9 +386,7 @@ export default function StaffManagementPage() {
                 <select
                   id="staff-role"
                   value={role}
-                  onChange={(e) =>
-                    setRole(e.target.value as StaffRole)
-                  }
+                  onChange={(e) => setRole(e.target.value as StaffRole)}
                   disabled={sending}
                   className="w-full rounded-xl border border-[#e5d7cb] bg-[#fffdfb] px-4 py-3 text-gray-800 outline-none focus:border-[#6f1d35] focus:ring-2 focus:ring-[#6f1d35]/10"
                 >
@@ -477,6 +477,7 @@ export default function StaffManagementPage() {
                     <th className="px-5 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-[#f0e7df]">
                   {staff.map((member) => (
                     <tr key={member.user_id} className="hover:bg-[#fffdfb]">
@@ -490,26 +491,34 @@ export default function StaffManagementPage() {
                       </td>
 
                       <td className="px-5 py-4">
-                        <select
-                          value={member.role}
-                          disabled={updatingId === member.user_id}
-                          onChange={(e) =>
-                            handleRoleChange(
-                              member.user_id,
-                              e.target.value as StaffRole
-                            )
-                          }
-                          className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm font-semibold text-[#6f1d35] outline-none focus:border-[#6f1d35] disabled:opacity-50"
-                        >
-                          <option value="full_admin">Full Admin</option>
-                          <option value="manager">Manager</option>
-                          <option value="moderator">Moderator</option>
-                        </select>
-                        {updatingId === member.user_id && (
-                          <p className="mt-1 text-xs text-gray-400">
-                            Updating...
-                          </p>
-                        )}
+                        <div className="flex flex-col items-start gap-2">
+                          <span className="rounded-full bg-[#f5e8e9] px-3 py-1 text-xs font-bold text-[#6f1d35]">
+                            {roleLabels[member.role]}
+                          </span>
+
+                          <select
+                            aria-label={`Change role for ${member.email || "staff member"}`}
+                            value={member.role}
+                            disabled={updatingId === member.user_id}
+                            onChange={(e) =>
+                              handleRoleChange(
+                                member.user_id,
+                                e.target.value as StaffRole
+                              )
+                            }
+                            className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-[#6f1d35] disabled:opacity-50"
+                          >
+                            <option value="full_admin">Full Admin</option>
+                            <option value="manager">Manager</option>
+                            <option value="moderator">Moderator</option>
+                          </select>
+
+                          {updatingId === member.user_id && (
+                            <p className="text-xs text-gray-400">
+                              Updating...
+                            </p>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-5 py-4 text-sm text-gray-500">
