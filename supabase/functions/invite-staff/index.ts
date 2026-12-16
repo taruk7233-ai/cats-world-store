@@ -13,6 +13,8 @@ const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
 const INVITE_REDIRECT =
   "https://cats-world-store.vercel.app/admin/accept-invite";
 
+type StaffRole = "full_admin" | "manager" | "moderator";
+
 function respond(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -123,17 +125,101 @@ Deno.serve(async (req) => {
 
     if (!isOwner && !isFullAdmin) {
       return respond(
-        { error: "Only Owner or Full Admin can invite staff." },
+        { error: "Only Owner or Full Admin can manage staff." },
         403
       );
     }
 
-    let body: { email?: unknown; role?: unknown };
+    let body: {
+      action?: unknown;
+      email?: unknown;
+      role?: unknown;
+    };
 
     try {
       body = await req.json();
     } catch {
       return respond({ error: "Invalid request body." }, 400);
+    }
+
+    const action =
+      typeof body.action === "string" ? body.action : "invite";
+
+    // LIST STAFF AND SYNC EMAILS
+    if (action === "list") {
+      const { data: staffRows, error: staffError } =
+        await adminClient
+          .from("staff_roles")
+          .select("user_id, email, role, created_at")
+          .neq("user_id", OWNER_ID)
+          .order("created_at", { ascending: false });
+
+      if (staffError) throw staffError;
+
+      const usersById = new Map<
+        string,
+        { email: string | null }
+      >();
+
+      let page = 1;
+      const perPage = 1000;
+
+      while (true) {
+        const { data, error } =
+          await adminClient.auth.admin.listUsers({
+            page,
+            perPage,
+          });
+
+        if (error) throw error;
+
+        for (const user of data.users) {
+          if (user.id !== OWNER_ID) {
+            usersById.set(user.id, {
+              email: user.email ?? null,
+            });
+          }
+        }
+
+        if (data.users.length < perPage) break;
+        page++;
+      }
+
+      const staff = [];
+
+      for (const member of staffRows ?? []) {
+        if (member.user_id === OWNER_ID) continue;
+
+        const authEmail =
+          usersById.get(member.user_id)?.email ?? null;
+
+        const email = member.email || authEmail;
+
+        if (email && email !== member.email) {
+          const { error: updateError } = await adminClient
+            .from("staff_roles")
+            .update({ email })
+            .eq("user_id", member.user_id)
+            .neq("user_id", OWNER_ID);
+
+          if (updateError) throw updateError;
+        }
+
+        staff.push({
+          ...member,
+          email,
+        });
+      }
+
+      return respond({
+        success: true,
+        staff,
+      });
+    }
+
+    // INVITE NEW STAFF
+    if (action !== "invite") {
+      return respond({ error: "Invalid action." }, 400);
     }
 
     const email =
@@ -235,7 +321,7 @@ Deno.serve(async (req) => {
       .insert({
         user_id: staffUser.id,
         email,
-        role,
+        role: role as StaffRole,
         created_by: actor.id,
       });
 
@@ -254,7 +340,7 @@ Deno.serve(async (req) => {
       role,
     });
   } catch (error) {
-    console.error("Invite staff function error:", error);
+    console.error("Staff function error:", error);
 
     return respond(
       {
