@@ -144,7 +144,10 @@ Deno.serve(async (req) => {
     const role = body.role;
 
     if (!email || !/^[^\s@]+@gmail\.com$/.test(email)) {
-      return respond({ error: "Please enter a valid Gmail address." }, 400);
+      return respond(
+        { error: "Please enter a valid Gmail address." },
+        400
+      );
     }
 
     if (
@@ -153,13 +156,6 @@ Deno.serve(async (req) => {
       )
     ) {
       return respond({ error: "Invalid staff role." }, 400);
-    }
-
-    if (isFullAdmin && role === "full_admin") {
-      return respond(
-        { error: "Only the Owner can assign the Full Admin role." },
-        403
-      );
     }
 
     let existingUser = null;
@@ -228,19 +224,24 @@ Deno.serve(async (req) => {
     const staffUser = inviteData.user;
 
     if (staffUser.id === OWNER_ID) {
-      return respond({ error: "Owner account is protected." }, 403);
+      return respond(
+        { error: "Owner account is protected." },
+        403
+      );
     }
 
     const { error: insertError } = await adminClient
       .from("staff_roles")
       .insert({
         user_id: staffUser.id,
+        email,
         role,
         created_by: actor.id,
       });
 
     if (insertError) {
       console.error("Staff role insert failed:", insertError);
+
       await adminClient.auth.admin.deleteUser(staffUser.id);
 
       return respond({ error: insertError.message }, 400);
