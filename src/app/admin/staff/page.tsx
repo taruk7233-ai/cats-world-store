@@ -1,51 +1,129 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 type StaffRole = "full_admin" | "manager" | "moderator";
+
+type StaffMember = {
+  user_id: string;
+  email: string | null;
+  role: StaffRole;
+  created_at: string;
+};
+
+const roleLabels: Record<StaffRole, string> = {
+  full_admin: "Full Admin",
+  manager: "Manager",
+  moderator: "Moderator",
+};
 
 export default function StaffManagementPage() {
   const [checking, setChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [currentRole, setCurrentRole] = useState("");
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<StaffRole>("manager");
   const [sending, setSending] = useState(false);
+
   const [message, setMessage] = useState("");
-  const [messageType, setMessageType] = useState<"success" | "error">("success");
+  const [messageType, setMessageType] =
+    useState<"success" | "error">("success");
+
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const showMessage = (
+    text: string,
+    type: "success" | "error"
+  ) => {
+    setMessage(text);
+    setMessageType(type);
+  };
+
+  const loadStaff = useCallback(async () => {
+    setLoadingStaff(true);
+
+    const { data, error } = await supabase
+      .from("staff_roles")
+      .select("user_id, email, role, created_at")
+      .neq("user_id", OWNER_ID)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      showMessage(error.message, "error");
+      setLoadingStaff(false);
+      return;
+    }
+
+    setStaff((data || []) as StaffMember[]);
+    setLoadingStaff(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
 
-    const checkOwner = async () => {
-      const { data, error } = await supabase.auth.getUser();
+    const checkAccess = async () => {
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
 
       if (!active) return;
 
-      if (error || !data.user) {
+      if (error || !user) {
         setAuthorized(false);
         setChecking(false);
         return;
       }
 
-      setAuthorized(data.user.id === OWNER_ID);
+      if (user.id === OWNER_ID) {
+        setCurrentRole("owner");
+        setAuthorized(true);
+        setChecking(false);
+        return;
+      }
+
+      const { data, error: roleError } = await supabase
+        .from("staff_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (
+        roleError ||
+        !data ||
+        data.role !== "full_admin"
+      ) {
+        setAuthorized(false);
+        setChecking(false);
+        return;
+      }
+
+      setCurrentRole("full_admin");
+      setAuthorized(true);
       setChecking(false);
     };
 
-    checkOwner();
+    checkAccess();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(() => {
-      checkOwner();
+      checkAccess();
     });
 
     return () => {
@@ -54,32 +132,33 @@ export default function StaffManagementPage() {
     };
   }, []);
 
-  const handleInvite = async (event: FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    if (authorized) {
+      loadStaff();
+    }
+  }, [authorized, loadStaff]);
+
+  const handleInvite = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
     setMessage("");
 
     const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanEmail) {
-      setMessageType("error");
-      setMessage("Please enter an email address.");
-      return;
-    }
-
     if (!/^[^\s@]+@gmail\.com$/.test(cleanEmail)) {
-      setMessageType("error");
-      setMessage("Please enter a valid Gmail address.");
+      showMessage("Please enter a valid Gmail address.", "error");
       return;
     }
 
     setSending(true);
 
     try {
-      const { data: sessionData, error: sessionError } =
+      const { data: sessionData } =
         await supabase.auth.getSession();
 
-      if (sessionError || !sessionData.session) {
-        throw new Error("Your login session has expired. Please log in again.");
+      if (!sessionData.session) {
+        throw new Error("Your login session has expired.");
       }
 
       const { data, error } = await supabase.functions.invoke(
@@ -96,42 +175,105 @@ export default function StaffManagementPage() {
         let details = error.message;
 
         try {
-          const response = error.context;
-          if (response && typeof response.json === "function") {
-            const body = await response.json();
+          if (
+            error.context &&
+            typeof error.context.json === "function"
+          ) {
+            const body = await error.context.json();
             details = body.error || details;
           }
         } catch {
-          // Keep the original error message.
+          // Keep original error.
         }
 
         throw new Error(details);
       }
 
       if (!data?.success) {
-        throw new Error(data?.error || "Invitation could not be sent.");
+        throw new Error(
+          data?.error || "Invitation could not be sent."
+        );
       }
 
-      setMessageType("success");
-      setMessage(`Invitation sent successfully to ${cleanEmail}.`);
+      showMessage(
+        `Invitation sent successfully to ${cleanEmail}.`,
+        "success"
+      );
+
       setEmail("");
       setRole("manager");
+      await loadStaff();
     } catch (error) {
-      setMessageType("error");
-      setMessage(
+      showMessage(
         error instanceof Error
           ? error.message
-          : "Something went wrong. Please try again."
+          : "Something went wrong.",
+        "error"
       );
     } finally {
       setSending(false);
     }
   };
 
+  const handleRoleChange = async (
+    userId: string,
+    newRole: StaffRole
+  ) => {
+    if (userId === OWNER_ID) return;
+
+    setUpdatingId(userId);
+    setMessage("");
+
+    const { error } = await supabase
+      .from("staff_roles")
+      .update({ role: newRole })
+      .eq("user_id", userId)
+      .neq("user_id", OWNER_ID);
+
+    if (error) {
+      showMessage(error.message, "error");
+    } else {
+      showMessage("Staff role updated successfully.", "success");
+      await loadStaff();
+    }
+
+    setUpdatingId(null);
+  };
+
+  const handleRemove = async (member: StaffMember) => {
+    if (member.user_id === OWNER_ID) return;
+
+    const confirmed = window.confirm(
+      `Remove ${member.email || "this staff member"} from Cat's World staff?`
+    );
+
+    if (!confirmed) return;
+
+    setRemovingId(member.user_id);
+    setMessage("");
+
+    const { error } = await supabase
+      .from("staff_roles")
+      .delete()
+      .eq("user_id", member.user_id)
+      .neq("user_id", OWNER_ID);
+
+    if (error) {
+      showMessage(error.message, "error");
+    } else {
+      showMessage("Staff member removed successfully.", "success");
+      await loadStaff();
+    }
+
+    setRemovingId(null);
+  };
+
   if (checking) {
     return (
       <main className="min-h-screen bg-[#faf5ef] flex items-center justify-center p-6">
-        <p className="text-[#6f1d35] font-semibold">Checking access...</p>
+        <p className="font-semibold text-[#6f1d35]">
+          Checking access...
+        </p>
       </main>
     );
   }
@@ -140,13 +282,12 @@ export default function StaffManagementPage() {
     return (
       <main className="min-h-screen bg-[#faf5ef] flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-lg">
-          <div className="text-4xl mb-4">🔒</div>
+          <div className="mb-4 text-4xl">🔒</div>
           <h1 className="text-2xl font-bold text-[#6f1d35]">
             Access Denied
           </h1>
           <p className="mt-3 text-sm text-gray-600">
-            Only the Owner account can access Staff Management.
-            Please log in with your Owner account.
+            Only Owner and Full Admin can access Staff Management.
           </p>
           <a
             href="/admin"
@@ -161,20 +302,43 @@ export default function StaffManagementPage() {
 
   return (
     <main className="min-h-screen bg-[#faf5ef] p-4 sm:p-8">
-      <div className="mx-auto max-w-4xl">
-        <div className="mb-8">
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#a77b54]">
-            Cat&apos;s World Admin
-          </p>
-          <h1 className="mt-2 text-3xl font-bold text-[#6f1d35] sm:text-4xl">
-            Staff Management
-          </h1>
-          <p className="mt-2 text-gray-600">
-            Invite and assign roles to your team members.
-          </p>
+      <div className="mx-auto max-w-6xl">
+
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#a77b54]">
+              Cat's World Admin
+            </p>
+            <h1 className="mt-2 text-3xl font-bold text-[#6f1d35] sm:text-4xl">
+              Staff Management
+            </h1>
+            <p className="mt-2 text-gray-600">
+              Manage your team, invitations and staff permissions.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#eaded2] bg-white px-4 py-3">
+            <p className="text-xs text-gray-500">Your Role</p>
+            <p className="font-bold text-[#6f1d35]">
+              {currentRole === "owner" ? "Owner" : "Full Admin"}
+            </p>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-[#eaded2] bg-white p-5 shadow-sm sm:p-8">
+        {message && (
+          <div
+            role="alert"
+            className={`mb-6 rounded-xl border p-4 text-sm font-medium ${
+              messageType === "success"
+                ? "border-green-200 bg-green-50 text-green-800"
+                : "border-red-200 bg-red-50 text-red-700"
+            }`}
+          >
+            {message}
+          </div>
+        )}
+
+        <section className="mb-8 rounded-2xl border border-[#eaded2] bg-white p-5 shadow-sm sm:p-8">
           <div className="mb-7 flex items-center gap-4">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f5e8e9] text-2xl">
               👑
@@ -184,104 +348,204 @@ export default function StaffManagementPage() {
                 Invite New Staff
               </h2>
               <p className="text-sm text-gray-500">
-                Owner permission required
+                Add a new team member to Cat's World.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleInvite} className="space-y-6">
-            <div>
-              <label
-                htmlFor="staff-email"
-                className="mb-2 block text-sm font-semibold text-gray-700"
-              >
-                Staff Gmail Address
-              </label>
-              <input
-                id="staff-email"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="example@gmail.com"
-                required
-                disabled={sending}
-                className="w-full rounded-xl border border-[#e5d7cb] bg-[#fffdfb] px-4 py-3 text-gray-800 outline-none transition focus:border-[#6f1d35] focus:ring-2 focus:ring-[#6f1d35]/10 disabled:opacity-60"
-              />
-            </div>
+          <form onSubmit={handleInvite} className="space-y-5">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="staff-email"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
+                  Staff Gmail Address
+                </label>
+                <input
+                  id="staff-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="example@gmail.com"
+                  required
+                  disabled={sending}
+                  className="w-full rounded-xl border border-[#e5d7cb] bg-[#fffdfb] px-4 py-3 text-gray-800 outline-none focus:border-[#6f1d35] focus:ring-2 focus:ring-[#6f1d35]/10"
+                />
+              </div>
 
-            <div>
-              <label
-                htmlFor="staff-role"
-                className="mb-2 block text-sm font-semibold text-gray-700"
-              >
-                Select Staff Role
-              </label>
-              <select
-                id="staff-role"
-                value={role}
-                onChange={(event) =>
-                  setRole(event.target.value as StaffRole)
-                }
-                disabled={sending}
-                className="w-full rounded-xl border border-[#e5d7cb] bg-[#fffdfb] px-4 py-3 text-gray-800 outline-none focus:border-[#6f1d35] focus:ring-2 focus:ring-[#6f1d35]/10 disabled:opacity-60"
-              >
-                <option value="manager">Manager</option>
-                <option value="moderator">Moderator</option>
-                <option value="full_admin">Full Admin</option>
-              </select>
+              <div>
+                <label
+                  htmlFor="staff-role"
+                  className="mb-2 block text-sm font-semibold text-gray-700"
+                >
+                  Select Staff Role
+                </label>
+                <select
+                  id="staff-role"
+                  value={role}
+                  onChange={(e) =>
+                    setRole(e.target.value as StaffRole)
+                  }
+                  disabled={sending}
+                  className="w-full rounded-xl border border-[#e5d7cb] bg-[#fffdfb] px-4 py-3 text-gray-800 outline-none focus:border-[#6f1d35] focus:ring-2 focus:ring-[#6f1d35]/10"
+                >
+                  <option value="full_admin">Full Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="moderator">Moderator</option>
+                </select>
+              </div>
             </div>
 
             <div className="rounded-xl bg-[#faf5ef] p-4">
               <p className="mb-2 text-sm font-bold text-[#6f1d35]">
-                Role Information
+                Staff Permissions
               </p>
-              <ul className="space-y-2 text-sm text-gray-600">
-                <li>
-                  <strong>Full Admin:</strong> Manage most admin operations.
-                </li>
-                <li>
-                  <strong>Manager:</strong> Manage assigned store operations.
-                </li>
-                <li>
-                  <strong>Moderator:</strong> Handle limited moderation tasks.
-                </li>
-              </ul>
+              <div className="grid gap-3 text-sm text-gray-600 sm:grid-cols-3">
+                <div>
+                  <strong className="text-[#6f1d35]">Full Admin</strong>
+                  <p>Manage staff and all major admin operations.</p>
+                </div>
+                <div>
+                  <strong className="text-[#6f1d35]">Manager</strong>
+                  <p>Manage assigned store operations and orders.</p>
+                </div>
+                <div>
+                  <strong className="text-[#6f1d35]">Moderator</strong>
+                  <p>Handle limited moderation tasks.</p>
+                </div>
+              </div>
               <p className="mt-3 text-xs text-gray-500">
-                Only the Owner can invite staff and assign Full Admin roles.
+                Owner and Full Admin can invite staff and assign roles.
+                Owner's account is protected.
               </p>
             </div>
-
-            {message && (
-              <div
-                role="alert"
-                className={`rounded-xl p-4 text-sm font-medium ${
-                  messageType === "success"
-                    ? "border border-green-200 bg-green-50 text-green-800"
-                    : "border border-red-200 bg-red-50 text-red-700"
-                }`}
-              >
-                {message}
-              </div>
-            )}
 
             <button
               type="submit"
               disabled={sending}
-              className="w-full rounded-xl bg-[#6f1d35] px-6 py-4 font-bold text-white shadow-md transition hover:bg-[#541329] disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-xl bg-[#6f1d35] px-6 py-4 font-bold text-white shadow-md transition hover:bg-[#541329] disabled:opacity-60 sm:w-auto"
             >
               {sending ? "Sending Invitation..." : "Send Staff Invitation"}
             </button>
           </form>
-        </div>
+        </section>
+
+        <section className="overflow-hidden rounded-2xl border border-[#eaded2] bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eaded2] p-5 sm:p-6">
+            <div>
+              <h2 className="text-xl font-bold text-[#6f1d35]">
+                Staff Members
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                {staff.length} staff member{staff.length === 1 ? "" : "s"} registered
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={loadStaff}
+              disabled={loadingStaff}
+              className="rounded-xl border border-[#6f1d35] px-4 py-2 text-sm font-semibold text-[#6f1d35] hover:bg-[#faf5ef] disabled:opacity-50"
+            >
+              {loadingStaff ? "Refreshing..." : "Refresh List"}
+            </button>
+          </div>
+
+          {loadingStaff ? (
+            <div className="p-10 text-center text-sm text-gray-500">
+              Loading staff members...
+            </div>
+          ) : staff.length === 0 ? (
+            <div className="p-10 text-center">
+              <div className="mb-3 text-4xl">👥</div>
+              <h3 className="font-bold text-[#6f1d35]">
+                No Staff Members Yet
+              </h3>
+              <p className="mt-2 text-sm text-gray-500">
+                Send an invitation to add your first team member.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left">
+                <thead className="bg-[#faf5ef] text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th className="px-5 py-4">Staff Member</th>
+                    <th className="px-5 py-4">Role</th>
+                    <th className="px-5 py-4">Joined</th>
+                    <th className="px-5 py-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f0e7df]">
+                  {staff.map((member) => (
+                    <tr key={member.user_id} className="hover:bg-[#fffdfb]">
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-gray-800">
+                          {member.email || "Email unavailable"}
+                        </p>
+                        <p className="mt-1 text-xs text-gray-400">
+                          Staff Account
+                        </p>
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <select
+                          value={member.role}
+                          disabled={updatingId === member.user_id}
+                          onChange={(e) =>
+                            handleRoleChange(
+                              member.user_id,
+                              e.target.value as StaffRole
+                            )
+                          }
+                          className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm font-semibold text-[#6f1d35] outline-none focus:border-[#6f1d35] disabled:opacity-50"
+                        >
+                          <option value="full_admin">Full Admin</option>
+                          <option value="manager">Manager</option>
+                          <option value="moderator">Moderator</option>
+                        </select>
+                        {updatingId === member.user_id && (
+                          <p className="mt-1 text-xs text-gray-400">
+                            Updating...
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-4 text-sm text-gray-500">
+                        {new Date(member.created_at).toLocaleDateString()}
+                      </td>
+
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(member)}
+                          disabled={removingId === member.user_id}
+                          className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                        >
+                          {removingId === member.user_id
+                            ? "Removing..."
+                            : "Remove"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
 
         <div className="mt-6 rounded-xl border border-[#eaded2] bg-white p-5">
           <h3 className="font-bold text-[#6f1d35]">
-            Important Security Information
+            Security & Account Protection
           </h3>
           <p className="mt-2 text-sm leading-6 text-gray-600">
-            Staff invitations are processed through the Supabase Edge
-            Function. The server checks the Owner role before creating
-            an invitation. This page does not contain your service role key.
+            The Owner account is excluded from the staff list and
+            protected by database permissions. Only authorized
+            administrators can manage staff. Removing a staff member
+            removes their staff role; it does not delete their Supabase
+            login account.
           </p>
         </div>
       </div>
