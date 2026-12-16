@@ -89,13 +89,41 @@ Deno.serve(async (req) => {
     });
 
     const {
-      data: { user: owner },
+      data: { user: actor },
       error: authError,
     } = await authClient.auth.getUser();
 
-    if (authError || !owner || owner.id !== OWNER_ID) {
+    if (authError || !actor) {
+      return respond({ error: "Unauthorized." }, 401);
+    }
+
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+
+    const isOwner = actor.id === OWNER_ID;
+
+    let isFullAdmin = false;
+
+    if (!isOwner) {
+      const { data: actorRole, error: roleError } =
+        await adminClient
+          .from("staff_roles")
+          .select("role")
+          .eq("user_id", actor.id)
+          .maybeSingle();
+
+      if (roleError) throw roleError;
+
+      isFullAdmin = actorRole?.role === "full_admin";
+    }
+
+    if (!isOwner && !isFullAdmin) {
       return respond(
-        { error: "Only the store owner can invite staff." },
+        { error: "Only Owner or Full Admin can invite staff." },
         403
       );
     }
@@ -115,8 +143,8 @@ Deno.serve(async (req) => {
 
     const role = body.role;
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return respond({ error: "Invalid email address." }, 400);
+    if (!email || !/^[^\s@]+@gmail\.com$/.test(email)) {
+      return respond({ error: "Please enter a valid Gmail address." }, 400);
     }
 
     if (
@@ -127,12 +155,12 @@ Deno.serve(async (req) => {
       return respond({ error: "Invalid staff role." }, 400);
     }
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
+    if (isFullAdmin && role === "full_admin") {
+      return respond(
+        { error: "Only the Owner can assign the Full Admin role." },
+        403
+      );
+    }
 
     let existingUser = null;
     let page = 1;
@@ -156,50 +184,51 @@ Deno.serve(async (req) => {
       page++;
     }
 
-    let staffUser = existingUser;
-
-    if (!staffUser) {
-      const { data, error } =
-        await adminClient.auth.admin.inviteUserByEmail(email, {
-          redirectTo: INVITE_REDIRECT,
-        });
-
-      if (error || !data.user) {
-        return respond(
-          { error: error?.message || "Invitation failed." },
-          400
-        );
-      }
-
-      staffUser = data.user;
-    } else {
-      const { data: existingRole, error: roleError } =
+    if (existingUser) {
+      const { data: existingRole, error: existingRoleError } =
         await adminClient
           .from("staff_roles")
           .select("user_id, role")
-          .eq("user_id", staffUser.id)
+          .eq("user_id", existingUser.id)
           .maybeSingle();
 
-      if (roleError) {
-        throw roleError;
-      }
+      if (existingRoleError) throw existingRoleError;
 
       if (existingRole) {
-        return respond({
-          success: true,
-          message:
-            "Existing staff account found. Existing role was preserved. No new invitation was sent.",
-          email,
-          role: existingRole.role,
-        });
+        return respond(
+          {
+            error: "This account already has a staff role.",
+            role: existingRole.role,
+          },
+          409
+        );
       }
 
-      return respond({
-        success: false,
-        message:
-          "An existing account was found without a staff role. No invitation or role change was made. Please review this account manually.",
-        email,
-      }, 409);
+      return respond(
+        {
+          error:
+            "An existing account was found without a staff role. Please review it before inviting.",
+        },
+        409
+      );
+    }
+
+    const { data: inviteData, error: inviteError } =
+      await adminClient.auth.admin.inviteUserByEmail(email, {
+        redirectTo: INVITE_REDIRECT,
+      });
+
+    if (inviteError || !inviteData.user) {
+      return respond(
+        { error: inviteError?.message || "Invitation failed." },
+        400
+      );
+    }
+
+    const staffUser = inviteData.user;
+
+    if (staffUser.id === OWNER_ID) {
+      return respond({ error: "Owner account is protected." }, 403);
     }
 
     const { error: insertError } = await adminClient
@@ -207,18 +236,14 @@ Deno.serve(async (req) => {
       .insert({
         user_id: staffUser.id,
         role,
-        created_by: owner.id,
+        created_by: actor.id,
       });
 
     if (insertError) {
       console.error("Staff role insert failed:", insertError);
-
       await adminClient.auth.admin.deleteUser(staffUser.id);
 
-      return respond(
-        { error: insertError.message },
-        400
-      );
+      return respond({ error: insertError.message }, 400);
     }
 
     return respond({
