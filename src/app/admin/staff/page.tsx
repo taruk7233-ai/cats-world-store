@@ -26,6 +26,9 @@ const roleLabels: Record<StaffRole, string> = {
   moderator: "Moderator",
 };
 
+const buttonClass =
+  "inline-flex items-center justify-center rounded-xl bg-[#6f1d35] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#541329] disabled:cursor-not-allowed disabled:opacity-50";
+
 export default function StaffManagementPage() {
   const [checking, setChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
@@ -52,29 +55,48 @@ export default function StaffManagementPage() {
     setMessageType(type);
   };
 
-  // Load staff and retrieve their email addresses securely
-  // through the invite-staff Edge Function.
+  async function invokeStaffAction(body: Record<string, unknown>) {
+    const { data, error } = await supabase.functions.invoke(
+      "invite-staff",
+      { body }
+    );
+
+    if (error) {
+      let details = error.message || "Staff operation failed.";
+
+      try {
+        if (error.context && typeof error.context.json === "function") {
+          const response = await error.context.json();
+          details = response.error || details;
+        }
+      } catch {
+        // Keep original error.
+      }
+
+      throw new Error(details);
+    }
+
+    if (!data?.success) {
+      throw new Error(data?.error || "Staff operation failed.");
+    }
+
+    return data;
+  }
+
   const loadStaff = useCallback(async () => {
     setLoadingStaff(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke(
-        "invite-staff",
-        {
-          body: { action: "list" },
-        }
-      );
+      const data = await invokeStaffAction({ action: "list" });
 
-      if (error) {
-        throw new Error(error.message || "Could not load staff.");
-      }
-
-      if (!data?.success || !Array.isArray(data.staff)) {
-        throw new Error(data?.error || "Could not load staff list.");
+      if (!Array.isArray(data.staff)) {
+        throw new Error("Invalid staff list received.");
       }
 
       const safeStaff = (data.staff as StaffMember[]).filter(
-        (member) => member.user_id !== OWNER_ID
+        (member) =>
+          member.user_id !== OWNER_ID &&
+          ["full_admin", "manager", "moderator"].includes(member.role)
       );
 
       setStaff(safeStaff);
@@ -88,27 +110,24 @@ export default function StaffManagementPage() {
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
+  const checkAccess = useCallback(async () => {
+    setChecking(true);
 
-    const checkAccess = async () => {
+    try {
       const {
         data: { user },
         error,
       } = await supabase.auth.getUser();
 
-      if (!active) return;
-
       if (error || !user) {
         setAuthorized(false);
-        setChecking(false);
+        setCurrentRole("");
         return;
       }
 
       if (user.id === OWNER_ID) {
         setCurrentRole("owner");
         setAuthorized(true);
-        setChecking(false);
         return;
       }
 
@@ -118,42 +137,43 @@ export default function StaffManagementPage() {
         .eq("user_id", user.id)
         .maybeSingle();
 
-      if (!active) return;
-
-      if (roleError || !data || data.role !== "full_admin") {
+      if (roleError || data?.role !== "full_admin") {
         setAuthorized(false);
-        setChecking(false);
+        setCurrentRole("");
         return;
       }
 
       setCurrentRole("full_admin");
       setAuthorized(true);
+    } catch {
+      setAuthorized(false);
+      setCurrentRole("");
+    } finally {
       setChecking(false);
-    };
+    }
+  }, []);
 
-    checkAccess();
+  useEffect(() => {
+    void checkAccess();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(() => {
-      checkAccess();
+      void checkAccess();
     });
 
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
+    return () => subscription.unsubscribe();
+  }, [checkAccess]);
 
   useEffect(() => {
     if (authorized) {
-      loadStaff();
+      void loadStaff();
+    } else {
+      setStaff([]);
     }
   }, [authorized, loadStaff]);
 
-  const handleInvite = async (
-    event: FormEvent<HTMLFormElement>
-  ) => {
+  const handleInvite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setMessage("");
 
@@ -167,38 +187,11 @@ export default function StaffManagementPage() {
     setSending(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke(
-        "invite-staff",
-        {
-          body: {
-            action: "invite",
-            email: cleanEmail,
-            role,
-          },
-        }
-      );
-
-      if (error) {
-        let details = error.message;
-
-        try {
-          if (
-            error.context &&
-            typeof error.context.json === "function"
-          ) {
-            const body = await error.context.json();
-            details = body.error || details;
-          }
-        } catch {
-          // Keep original error.
-        }
-
-        throw new Error(details);
-      }
-
-      if (!data?.success) {
-        throw new Error(data?.error || "Invitation could not be sent.");
-      }
+      await invokeStaffAction({
+        action: "invite",
+        email: cleanEmail,
+        role,
+      });
 
       showMessage(
         `Invitation sent successfully to ${cleanEmail}.`,
@@ -210,7 +203,7 @@ export default function StaffManagementPage() {
       await loadStaff();
     } catch (error) {
       showMessage(
-        error instanceof Error ? error.message : "Something went wrong.",
+        error instanceof Error ? error.message : "Invitation failed.",
         "error"
       );
     } finally {
@@ -222,32 +215,41 @@ export default function StaffManagementPage() {
     userId: string,
     newRole: StaffRole
   ) => {
-    if (userId === OWNER_ID) return;
+    if (userId === OWNER_ID || updatingId || removingId) return;
 
     setUpdatingId(userId);
     setMessage("");
 
-    const { error } = await supabase
-      .from("staff_roles")
-      .update({ role: newRole })
-      .eq("user_id", userId)
-      .neq("user_id", OWNER_ID);
+    try {
+      await invokeStaffAction({
+        action: "update_role",
+        user_id: userId,
+        role: newRole,
+      });
 
-    if (error) {
-      showMessage(error.message, "error");
-    } else {
       showMessage("Staff role updated successfully.", "success");
       await loadStaff();
+    } catch (error) {
+      showMessage(
+        error instanceof Error ? error.message : "Could not update role.",
+        "error"
+      );
+    } finally {
+      setUpdatingId(null);
     }
-
-    setUpdatingId(null);
   };
 
   const handleRemove = async (member: StaffMember) => {
-    if (member.user_id === OWNER_ID) return;
+    if (
+      member.user_id === OWNER_ID ||
+      removingId ||
+      updatingId
+    ) {
+      return;
+    }
 
     const confirmed = window.confirm(
-      `Remove ${member.email || "this staff member"} from Cat's World staff?`
+      `Remove ${member.email || "this staff member"} from Cat's World staff? Their Supabase login account will not be deleted.`
     );
 
     if (!confirmed) return;
@@ -255,25 +257,27 @@ export default function StaffManagementPage() {
     setRemovingId(member.user_id);
     setMessage("");
 
-    const { error } = await supabase
-      .from("staff_roles")
-      .delete()
-      .eq("user_id", member.user_id)
-      .neq("user_id", OWNER_ID);
+    try {
+      await invokeStaffAction({
+        action: "remove",
+        user_id: member.user_id,
+      });
 
-    if (error) {
-      showMessage(error.message, "error");
-    } else {
       showMessage("Staff member removed successfully.", "success");
       await loadStaff();
+    } catch (error) {
+      showMessage(
+        error instanceof Error ? error.message : "Could not remove staff.",
+        "error"
+      );
+    } finally {
+      setRemovingId(null);
     }
-
-    setRemovingId(null);
   };
 
   if (checking) {
     return (
-      <main className="min-h-screen bg-[#faf5ef] flex items-center justify-center p-6">
+      <main className="flex min-h-screen items-center justify-center bg-[#faf5ef] p-6">
         <p className="font-semibold text-[#6f1d35]">
           Checking access...
         </p>
@@ -283,7 +287,7 @@ export default function StaffManagementPage() {
 
   if (!authorized) {
     return (
-      <main className="min-h-screen bg-[#faf5ef] flex items-center justify-center p-6">
+      <main className="flex min-h-screen items-center justify-center bg-[#faf5ef] p-6">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-lg">
           <div className="mb-4 text-4xl">🔒</div>
           <h1 className="text-2xl font-bold text-[#6f1d35]">
@@ -398,33 +402,40 @@ export default function StaffManagementPage() {
             </div>
 
             <div className="rounded-xl bg-[#faf5ef] p-4">
-              <p className="mb-2 text-sm font-bold text-[#6f1d35]">
+              <p className="mb-3 text-sm font-bold text-[#6f1d35]">
                 Staff Permissions
               </p>
-              <div className="grid gap-3 text-sm text-gray-600 sm:grid-cols-3">
+
+              <div className="grid gap-4 text-sm text-gray-600 sm:grid-cols-3">
                 <div>
                   <strong className="text-[#6f1d35]">Full Admin</strong>
-                  <p>Manage staff and all major admin operations.</p>
+                  <p className="mt-1">
+                    Manage staff and all major admin operations, except the protected Owner account.
+                  </p>
                 </div>
                 <div>
                   <strong className="text-[#6f1d35]">Manager</strong>
-                  <p>Manage assigned store operations and orders.</p>
+                  <p className="mt-1">
+                    Manage products, categories, orders and assigned store operations.
+                  </p>
                 </div>
                 <div>
                   <strong className="text-[#6f1d35]">Moderator</strong>
-                  <p>Handle limited moderation tasks.</p>
+                  <p className="mt-1">
+                    View orders with limited permissions.
+                  </p>
                 </div>
               </div>
-              <p className="mt-3 text-xs text-gray-500">
-                Owner and Full Admin can invite staff and assign roles.
-                Owner's account is protected.
+
+              <p className="mt-4 text-xs text-gray-500">
+                Only Owner and Full Admin can manage staff. The Owner account is protected.
               </p>
             </div>
 
             <button
               type="submit"
               disabled={sending}
-              className="w-full rounded-xl bg-[#6f1d35] px-6 py-4 font-bold text-white shadow-md transition hover:bg-[#541329] disabled:opacity-60 sm:w-auto"
+              className={`${buttonClass} w-full py-4 sm:w-auto`}
             >
               {sending ? "Sending Invitation..." : "Send Staff Invitation"}
             </button>
@@ -499,7 +510,10 @@ export default function StaffManagementPage() {
                           <select
                             aria-label={`Change role for ${member.email || "staff member"}`}
                             value={member.role}
-                            disabled={updatingId === member.user_id}
+                            disabled={
+                              updatingId === member.user_id ||
+                              removingId !== null
+                            }
                             onChange={(e) =>
                               handleRoleChange(
                                 member.user_id,
@@ -522,14 +536,19 @@ export default function StaffManagementPage() {
                       </td>
 
                       <td className="px-5 py-4 text-sm text-gray-500">
-                        {new Date(member.created_at).toLocaleDateString()}
+                        {member.created_at
+                          ? new Date(member.created_at).toLocaleDateString()
+                          : "—"}
                       </td>
 
                       <td className="px-5 py-4 text-right">
                         <button
                           type="button"
                           onClick={() => handleRemove(member)}
-                          disabled={removingId === member.user_id}
+                          disabled={
+                            removingId === member.user_id ||
+                            updatingId !== null
+                          }
                           className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                         >
                           {removingId === member.user_id
@@ -550,11 +569,7 @@ export default function StaffManagementPage() {
             Security & Account Protection
           </h3>
           <p className="mt-2 text-sm leading-6 text-gray-600">
-            The Owner account is excluded from the staff list and
-            protected by database permissions. Only authorized
-            administrators can manage staff. Removing a staff member
-            removes their staff role; it does not delete their Supabase
-            login account.
+            The Owner account must never appear in this list or be changed or removed by staff. Staff operations are sent through the invite-staff Edge Function. Removing a staff member removes their staff role, not their Supabase login account.
           </p>
         </div>
       </div>
