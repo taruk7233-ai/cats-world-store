@@ -10,6 +10,7 @@ const supabase = createClient(
 );
 
 const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
+const BUCKET = "product-images";
 
 type Settings = {
   id: number;
@@ -43,6 +44,18 @@ const inputClass =
 
 const labelClass = "text-sm font-semibold text-[#482d34]";
 
+function getLogoStoragePath(url: string): string | null {
+  const marker = `/storage/v1/object/public/${BUCKET}/`;
+
+  if (!url.includes(marker)) return null;
+
+  try {
+    return decodeURIComponent(url.split(marker)[1].split("?")[0]);
+  } catch {
+    return null;
+  }
+}
+
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Settings>(initialSettings);
   const [original, setOriginal] = useState<Settings>(initialSettings);
@@ -56,8 +69,30 @@ export default function SettingsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    loadSettings();
+    void loadSettings();
   }, []);
+
+  async function checkPermission() {
+    const { data, error: authError } = await supabase.auth.getUser();
+
+    if (authError || !data.user) {
+      throw new Error("Please login to access Store Settings.");
+    }
+
+    const userId = data.user.id;
+
+    if (userId === OWNER_ID) return true;
+
+    const { data: roleData, error: roleError } = await supabase
+      .from("staff_roles")
+      .select("role")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (roleError) throw roleError;
+
+    return roleData?.role === "full_admin";
+  }
 
   async function loadSettings() {
     setLoading(true);
@@ -65,32 +100,10 @@ export default function SettingsPage() {
     setMessage("");
 
     try {
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser();
-
-      if (userError || !userData.user) {
-        setError("Please login to access Settings.");
-        setLoading(false);
-        return;
-      }
-
-      const userId = userData.user.id;
-      let allowed = userId === OWNER_ID;
-
-      if (!allowed) {
-        const { data: roleData, error: roleError } = await supabase
-          .from("staff_roles")
-          .select("role")
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (roleError) throw roleError;
-        allowed = roleData?.role === "full_admin";
-      }
+      const allowed = await checkPermission();
 
       if (!allowed) {
         setAuthorized(false);
-        setLoading(false);
         return;
       }
 
@@ -105,6 +118,7 @@ export default function SettingsPage() {
       if (settingsError) throw settingsError;
 
       const loaded = { ...initialSettings, ...data } as Settings;
+
       setSettings(loaded);
       setOriginal(loaded);
     } catch (err) {
@@ -126,6 +140,20 @@ export default function SettingsPage() {
     }));
   }
 
+  async function removeUploadedLogo(url: string) {
+    const path = getLogoStoragePath(url);
+
+    if (!path || !path.startsWith("store-logo/")) return;
+
+    const { error: removeError } = await supabase.storage
+      .from(BUCKET)
+      .remove([path]);
+
+    if (removeError) {
+      console.error("Logo cleanup failed:", removeError.message);
+    }
+  }
+
   async function uploadLogo(file?: File) {
     if (!file) return;
 
@@ -133,7 +161,7 @@ export default function SettingsPage() {
     setMessage("");
 
     if (!file.type.startsWith("image/")) {
-      setError("Please select an image file.");
+      setError("Please select a valid image file.");
       return;
     }
 
@@ -145,20 +173,34 @@ export default function SettingsPage() {
     setUploading(true);
 
     try {
-      const extension = file.name.split(".").pop() || "png";
-      const filePath = `store-logo/${Date.now()}.${extension}`;
+      const allowed = await checkPermission();
+
+      if (!allowed) {
+        throw new Error("You are not allowed to upload store logos.");
+      }
+
+      const extension = file.name.split(".").pop()?.toLowerCase() || "png";
+
+      if (!/^[a-z0-9]+$/.test(extension)) {
+        throw new Error("Invalid image file extension.");
+      }
+
+      const filePath = `store-logo/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${extension}`;
 
       const { error: uploadError } = await supabase.storage
-        .from("product-images")
+        .from(BUCKET)
         .upload(filePath, file, {
           cacheControl: "3600",
           upsert: false,
+          contentType: file.type,
         });
 
       if (uploadError) throw uploadError;
 
       const { data } = supabase.storage
-        .from("product-images")
+        .from(BUCKET)
         .getPublicUrl(filePath);
 
       updateField("logo_url", data.publicUrl);
@@ -169,24 +211,63 @@ export default function SettingsPage() {
       );
     } finally {
       setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     }
   }
 
   async function saveSettings() {
-    setSaving(true);
     setError("");
     setMessage("");
 
+    const storeName = settings.store_name.trim();
+    const email = settings.contact_email.trim();
+
+    if (!storeName) {
+      setError("Please enter a store name.");
+      return;
+    }
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Please enter a valid contact email.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(Number(settings.delivery_fee)) ||
+      Number(settings.delivery_fee) < 0
+    ) {
+      setError("Delivery fee cannot be negative.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(Number(settings.free_delivery_threshold)) ||
+      Number(settings.free_delivery_threshold) < 0
+    ) {
+      setError("Free delivery threshold cannot be negative.");
+      return;
+    }
+
+    setSaving(true);
+
     try {
+      const allowed = await checkPermission();
+
+      if (!allowed) {
+        throw new Error("You are not allowed to update Store Settings.");
+      }
+
       const { error: saveError } = await supabase
         .from("store_settings")
         .update({
-          store_name: settings.store_name,
+          store_name: storeName,
           logo_url: settings.logo_url,
-          contact_email: settings.contact_email,
-          contact_phone: settings.contact_phone,
-          whatsapp_number: settings.whatsapp_number,
+          contact_email: email,
+          contact_phone: settings.contact_phone.trim(),
+          whatsapp_number: settings.whatsapp_number.trim(),
           delivery_fee: Number(settings.delivery_fee),
           free_delivery_threshold: Number(
             settings.free_delivery_threshold
@@ -198,7 +279,25 @@ export default function SettingsPage() {
 
       if (saveError) throw saveError;
 
-      setOriginal({ ...settings });
+      const saved = {
+        ...settings,
+        store_name: storeName,
+        contact_email: email,
+        contact_phone: settings.contact_phone.trim(),
+        whatsapp_number: settings.whatsapp_number.trim(),
+        delivery_fee: Number(settings.delivery_fee),
+        free_delivery_threshold: Number(
+          settings.free_delivery_threshold
+        ),
+      };
+
+      setSettings(saved);
+      setOriginal(saved);
+
+      if (original.logo_url && original.logo_url !== saved.logo_url) {
+        await removeUploadedLogo(original.logo_url);
+      }
+
       setMessage("Settings saved successfully.");
     } catch (err) {
       setError(
@@ -209,10 +308,19 @@ export default function SettingsPage() {
     }
   }
 
-  function cancelChanges() {
+  async function cancelChanges() {
+    if (saving || uploading) return;
+
+    const currentLogo = settings.logo_url;
+    const originalLogo = original.logo_url;
+
     setSettings({ ...original });
     setError("");
     setMessage("Changes have been cancelled.");
+
+    if (currentLogo && currentLogo !== originalLogo) {
+      await removeUploadedLogo(currentLogo);
+    }
   }
 
   if (loading) {
@@ -317,7 +425,7 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     className={buttonClass}
-                    disabled={uploading}
+                    disabled={uploading || saving}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     {uploading ? "Uploading..." : "Upload Logo"}
@@ -326,6 +434,7 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     className={buttonClass}
+                    disabled={uploading || saving || !settings.logo_url}
                     onClick={() => updateField("logo_url", "")}
                   >
                     Remove Logo
@@ -334,7 +443,7 @@ export default function SettingsPage() {
               </div>
 
               <p className="mt-2 text-xs text-[#9a8587]">
-                JPG, PNG, WEBP or other image formats. Maximum size: 5 MB.
+                Image formats supported. Maximum size: 5 MB.
               </p>
             </div>
           </section>
@@ -408,6 +517,7 @@ export default function SettingsPage() {
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
                   className={inputClass}
                   value={settings.delivery_fee}
                   onChange={(e) =>
@@ -423,6 +533,7 @@ export default function SettingsPage() {
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
                   className={inputClass}
                   value={settings.free_delivery_threshold}
                   onChange={(e) =>
