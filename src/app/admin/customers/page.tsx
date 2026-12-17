@@ -42,16 +42,24 @@ const money = (value: number) =>
 const getCustomerInfo = (customer: any) => {
   if (typeof customer === "string") {
     try {
-      return JSON.parse(customer);
+      const parsed = JSON.parse(customer);
+      return parsed && typeof parsed === "object" ? parsed : {};
     } catch {
       return {};
     }
   }
-  return customer || {};
+
+  return customer && typeof customer === "object" ? customer : {};
 };
 
 const getDate = (order: Order) =>
   order.created_at || order.created || "";
+
+const normalize = (value: unknown) =>
+  String(value || "").trim();
+
+const isCancelled = (status: string) =>
+  status.toLowerCase() === "cancelled";
 
 export default function CustomersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -73,6 +81,7 @@ export default function CustomersPage() {
 
       if (authError || !authData.user) {
         setOrders([]);
+        setRole("");
         setError("Please log in to access Customers Management.");
         return;
       }
@@ -80,11 +89,9 @@ export default function CustomersPage() {
       const userId = authData.user.id;
       let userRole = "";
 
-      // Owner has full access.
       if (userId === OWNER_ID) {
         userRole = "owner";
       } else {
-        // Other staff can only check their own role.
         const { data: roleData, error: roleError } = await supabase
           .from("staff_roles")
           .select("role")
@@ -100,6 +107,7 @@ export default function CustomersPage() {
 
       if (userRole !== "owner" && userRole !== "full_admin") {
         setOrders([]);
+        setSelectedCustomer(null);
         setError(
           "Access Restricted: Only Owner and Full Admin can view Customers."
         );
@@ -121,7 +129,8 @@ export default function CustomersPage() {
       setOrders(sortedOrders);
     } catch (err: any) {
       setOrders([]);
-      setError(err.message || "Unable to load customers.");
+      setSelectedCustomer(null);
+      setError(err?.message || "Unable to load customers.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -138,20 +147,17 @@ export default function CustomersPage() {
     orders.forEach((order) => {
       const info = getCustomerInfo(order.customer);
 
-      const name = String(
-        info.name || info.fullName || "Unknown Customer"
-      );
-      const phone = String(info.phone || "");
-      const email = String(info.email || "");
-      const city = String(info.city || "");
-      const address = String(
-        info.address || info.district || ""
-      );
+      const name =
+        normalize(info.name || info.fullName) || "Unknown Customer";
+      const phone = normalize(info.phone);
+      const email = normalize(info.email);
+      const city = normalize(info.city);
+      const address = normalize(info.address || info.district);
 
-      const key = phone.trim()
-        ? `phone:${phone.trim()}`
-        : email.trim()
-        ? `email:${email.trim().toLowerCase()}`
+      const key = phone
+        ? `phone:${phone}`
+        : email
+        ? `email:${email.toLowerCase()}`
         : `name:${name.toLowerCase()}-${city.toLowerCase()}`;
 
       if (!grouped.has(key)) {
@@ -168,11 +174,17 @@ export default function CustomersPage() {
       }
 
       const customer = grouped.get(key)!;
+
       customer.orders.push(order);
-      customer.totalSpent += Number(order.total || 0);
+
+      if (!isCancelled(order.status || "")) {
+        customer.totalSpent += Number(order.total || 0);
+      }
 
       if (!customer.email && email) customer.email = email;
       if (!customer.phone && phone) customer.phone = phone;
+      if (!customer.city && city) customer.city = city;
+      if (!customer.address && address) customer.address = address;
     });
 
     return Array.from(grouped.values()).sort(
@@ -218,12 +230,20 @@ export default function CustomersPage() {
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#9a5369]">
               Cat’s World • Store Control
             </p>
+
             <h1 className="mt-2 text-3xl font-bold text-[#751d35]">
               Customers Management
             </h1>
+
             <p className="mt-2 text-sm text-gray-500">
               Manage your customers and review their purchase history.
             </p>
+
+            {!loading && !error && (
+              <p className="mt-2 text-xs font-semibold text-[#9a5369]">
+                Access Role: {role === "owner" ? "Owner" : "Full Admin"}
+              </p>
+            )}
           </div>
 
           <button
@@ -276,7 +296,7 @@ export default function CustomersPage() {
                   {money(totalRevenue)}
                 </p>
                 <p className="mt-1 text-xs text-gray-400">
-                  Combined order totals
+                  Excluding cancelled orders
                 </p>
               </div>
             </div>
@@ -327,6 +347,7 @@ export default function CustomersPage() {
                           <th className="px-5 py-4 text-right">Action</th>
                         </tr>
                       </thead>
+
                       <tbody className="divide-y divide-gray-100">
                         {filteredCustomers.map((customer) => (
                           <tr
@@ -341,23 +362,28 @@ export default function CustomersPage() {
                                 Customer
                               </p>
                             </td>
+
                             <td className="px-5 py-4">
                               <p>{customer.phone || "—"}</p>
                               <p className="mt-1 text-xs text-gray-400">
                                 {customer.email || "—"}
                               </p>
                             </td>
+
                             <td className="px-5 py-4 text-gray-600">
                               {customer.city || customer.address || "—"}
                             </td>
+
                             <td className="px-5 py-4">
                               <span className="rounded-lg bg-[#f7e9ed] px-3 py-1.5 font-semibold text-[#751d35]">
                                 {customer.orders.length}
                               </span>
                             </td>
+
                             <td className="px-5 py-4 font-semibold text-[#751d35]">
                               {money(customer.totalSpent)}
                             </td>
+
                             <td className="px-5 py-4 text-right">
                               <button
                                 onClick={() => setSelectedCustomer(customer)}
@@ -435,6 +461,7 @@ export default function CustomersPage() {
                     {selectedCustomer.name}
                   </h2>
                 </div>
+
                 <button
                   onClick={() => setSelectedCustomer(null)}
                   className="rounded-lg bg-gray-100 px-3 py-2 text-lg text-gray-600 hover:bg-gray-200"
@@ -451,22 +478,32 @@ export default function CustomersPage() {
                       {selectedCustomer.phone || "—"}
                     </p>
                   </div>
+
                   <div className="rounded-xl bg-[#faf7f4] p-4">
                     <p className="text-xs text-gray-500">Email</p>
                     <p className="mt-1 break-all font-semibold">
                       {selectedCustomer.email || "—"}
                     </p>
                   </div>
+
                   <div className="rounded-xl bg-[#faf7f4] p-4">
                     <p className="text-xs text-gray-500">City</p>
                     <p className="mt-1 font-semibold">
                       {selectedCustomer.city || "—"}
                     </p>
                   </div>
+
                   <div className="rounded-xl bg-[#faf7f4] p-4">
                     <p className="text-xs text-gray-500">Total Spending</p>
                     <p className="mt-1 font-bold text-[#751d35]">
                       {money(selectedCustomer.totalSpent)}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-[#faf7f4] p-4 sm:col-span-2">
+                    <p className="text-xs text-gray-500">Address</p>
+                    <p className="mt-1 font-semibold">
+                      {selectedCustomer.address || "—"}
                     </p>
                   </div>
                 </div>
@@ -491,6 +528,7 @@ export default function CustomersPage() {
                             <p className="font-bold text-[#751d35]">
                               {order.order_id || `Order #${order.id}`}
                             </p>
+
                             <span className="rounded-full bg-[#f7e9ed] px-3 py-1 text-xs font-semibold text-[#751d35]">
                               {order.status || "Pending"}
                             </span>
@@ -512,6 +550,7 @@ export default function CustomersPage() {
                                   {item.name || "Product"} ×{" "}
                                   {item.quantity || 1}
                                 </span>
+
                                 <span>
                                   {money(
                                     Number(item.price || 0) *
