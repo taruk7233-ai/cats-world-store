@@ -27,6 +27,8 @@ type Category = {
   name: string;
 };
 
+type StaffRole = "owner" | "full_admin" | "manager" | "moderator";
+
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -35,7 +37,7 @@ export default function ProductsPage() {
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
-  const [isOwner, setIsOwner] = useState(false);
+  const [userRole, setUserRole] = useState<StaffRole | null>(null);
 
   const [productModal, setProductModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -55,23 +57,68 @@ export default function ProductsPage() {
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [deleteCategory, setDeleteCategory] = useState<Category | null>(null);
 
+  const canManageProducts =
+    userRole === "owner" ||
+    userRole === "full_admin" ||
+    userRole === "manager";
+
   useEffect(() => {
     initialize();
   }, []);
 
   async function initialize() {
     setLoading(true);
+    setMessage("");
 
-    const { data: authData } = await supabase.auth.getUser();
+    const { data: authData, error: authError } =
+      await supabase.auth.getUser();
+
     const user = authData.user;
 
-    if (!user) {
+    if (authError || !user) {
       setMessage("Please log in to your admin account.");
       setLoading(false);
       return;
     }
 
-    setIsOwner(user.id === OWNER_ID);
+    let role: StaffRole | null = null;
+
+    if (user.id === OWNER_ID) {
+      role = "owner";
+    } else {
+      const { data: staffData, error: staffError } = await supabase
+        .from("staff_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (staffError) {
+        setMessage("Could not verify your staff permissions.");
+        setLoading(false);
+        return;
+      }
+
+      const foundRole = staffData?.role;
+
+      if (
+        foundRole === "full_admin" ||
+        foundRole === "manager" ||
+        foundRole === "moderator"
+      ) {
+        role = foundRole;
+      }
+    }
+
+    setUserRole(role);
+
+    if (
+      role !== "owner" &&
+      role !== "full_admin" &&
+      role !== "manager"
+    ) {
+      setLoading(false);
+      return;
+    }
 
     await Promise.all([loadProducts(), loadCategories()]);
     setLoading(false);
@@ -140,8 +187,21 @@ export default function ProductsPage() {
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!name.trim() || !category || price === "" || Number(price) < 0) {
-      setMessage("Please complete all required fields.");
+    if (!canManageProducts) return;
+
+    if (
+      !name.trim() ||
+      !category ||
+      price === "" ||
+      !Number.isFinite(Number(price)) ||
+      Number(price) < 0
+    ) {
+      setMessage("Please complete all required fields correctly.");
+      return;
+    }
+
+    if (stock !== "" && (!Number.isFinite(Number(stock)) || Number(stock) < 0)) {
+      setMessage("Please enter a valid stock quantity.");
       return;
     }
 
@@ -151,6 +211,18 @@ export default function ProductsPage() {
     let finalImageUrl = imageUrl.trim();
 
     if (imageFile) {
+      if (!imageFile.type.startsWith("image/")) {
+        setMessage("Please select a valid image file.");
+        setSaving(false);
+        return;
+      }
+
+      if (imageFile.size > 5 * 1024 * 1024) {
+        setMessage("Image size must be 5 MB or less.");
+        setSaving(false);
+        return;
+      }
+
       const extension = imageFile.name.split(".").pop() || "jpg";
       const fileName = `${Date.now()}-${Math.random()
         .toString(36)
@@ -201,10 +273,13 @@ export default function ProductsPage() {
     }
 
     await loadProducts();
+
+    const wasEditing = !!editingProduct;
+
     setProductModal(false);
     resetProductForm();
     setMessage(
-      editingProduct
+      wasEditing
         ? "Product updated successfully."
         : "Product added successfully."
     );
@@ -212,7 +287,7 @@ export default function ProductsPage() {
   }
 
   async function confirmDeleteProduct() {
-    if (!deleteProduct) return;
+    if (!deleteProduct || !canManageProducts) return;
 
     setSaving(true);
 
@@ -250,9 +325,25 @@ export default function ProductsPage() {
   async function saveCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    if (!canManageProducts) return;
+
     const newName = categoryName.trim();
 
-    if (!newName) return;
+    if (!newName) {
+      setMessage("Please enter a category name.");
+      return;
+    }
+
+    const duplicate = categories.some(
+      (item) =>
+        item.name.toLowerCase() === newName.toLowerCase() &&
+        item.id !== editingCategory?.id
+    );
+
+    if (duplicate) {
+      setMessage("This category already exists.");
+      return;
+    }
 
     setSaving(true);
     setMessage("");
@@ -301,16 +392,14 @@ export default function ProductsPage() {
   }
 
   async function confirmDeleteCategory() {
-    if (!deleteCategory) return;
+    if (!deleteCategory || !canManageProducts) return;
 
     const used = products.some(
       (product) => product.category === deleteCategory.name
     );
 
     if (used) {
-      setMessage(
-        "This category has products. Move or remove them first."
-      );
+      setMessage("This category has products. Move or remove them first.");
       setDeleteCategory(null);
       return;
     }
@@ -367,14 +456,14 @@ export default function ProductsPage() {
         <div className="text-center">
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#eadbd5] border-t-[#751d35]" />
           <p className="mt-4 text-sm text-[#765d61]">
-            Loading products...
+            Checking permissions and loading products...
           </p>
         </div>
       </main>
     );
   }
 
-  if (!isOwner) {
+  if (!canManageProducts) {
     return (
       <main className="min-h-screen bg-[#f8f4f0] p-6">
         <div className="mx-auto mt-16 max-w-lg rounded-2xl bg-white p-8 text-center shadow-sm">
@@ -382,8 +471,11 @@ export default function ProductsPage() {
             Access Restricted
           </h1>
           <p className="mt-2 text-sm text-gray-600">
-            Only the store owner can manage products and categories.
+            Products Management is available only to Owner, Full Admin and Manager.
           </p>
+          {message && (
+            <p className="mt-3 text-xs text-red-600">{message}</p>
+          )}
         </div>
       </main>
     );
@@ -403,6 +495,9 @@ export default function ProductsPage() {
             <p className="mt-2 text-sm text-[#806e70]">
               Manage your products, prices, images and categories.
             </p>
+            <span className="mt-3 inline-flex rounded-full bg-[#f2e5e9] px-3 py-1 text-xs font-semibold capitalize text-[#751d35]">
+              Your role: {userRole?.replace("_", " ")}
+            </span>
           </div>
 
           <button onClick={openAddProduct} className={buttonClass}>
@@ -460,10 +555,7 @@ export default function ProductsPage() {
               </p>
             </div>
 
-            <button
-              onClick={openAddCategory}
-              className={buttonClass}
-            >
+            <button onClick={openAddCategory} className={buttonClass}>
               <span className="mr-2 text-lg">＋</span>
               Manage Categories
             </button>
@@ -736,7 +828,7 @@ export default function ProductsPage() {
                   />
 
                   <p className="mt-2 text-xs text-[#9a8589]">
-                    Upload an image from your device.
+                    Upload an image from your device. Maximum 5 MB.
                   </p>
 
                   {imageFile && (
@@ -853,7 +945,10 @@ export default function ProductsPage() {
             </div>
 
             <div className="p-5">
-              <form onSubmit={saveCategory} className="mb-5 flex flex-col gap-3 sm:flex-row">
+              <form
+                onSubmit={saveCategory}
+                className="mb-5 flex flex-col gap-3 sm:flex-row"
+              >
                 <input
                   required
                   value={categoryName}
@@ -1033,3 +1128,4 @@ export default function ProductsPage() {
     </main>
   );
 }
+
