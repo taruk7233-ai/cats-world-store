@@ -15,7 +15,16 @@ const INVITE_REDIRECT =
 
 type StaffRole = "full_admin" | "manager" | "moderator";
 
-function respond(body: Record<string, unknown>, status = 200) {
+const VALID_ROLES: StaffRole[] = [
+  "full_admin",
+  "manager",
+  "moderator",
+];
+
+function respond(
+  body: Record<string, unknown>,
+  status = 200
+) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -45,6 +54,15 @@ function getDefaultKey(raw: string | undefined): string | null {
   } catch {
     return raw;
   }
+}
+
+function isValidUserId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      value
+    )
+  );
 }
 
 Deno.serve(async (req) => {
@@ -99,12 +117,16 @@ Deno.serve(async (req) => {
       return respond({ error: "Unauthorized." }, 401);
     }
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
+    const adminClient = createClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      }
+    );
 
     const isOwner = actor.id === OWNER_ID;
 
@@ -134,6 +156,7 @@ Deno.serve(async (req) => {
       action?: unknown;
       email?: unknown;
       role?: unknown;
+      user_id?: unknown;
     };
 
     try {
@@ -145,7 +168,7 @@ Deno.serve(async (req) => {
     const action =
       typeof body.action === "string" ? body.action : "invite";
 
-    // LIST STAFF AND SYNC EMAILS
+    // LIST STAFF
     if (action === "list") {
       const { data: staffRows, error: staffError } =
         await adminClient
@@ -217,128 +240,263 @@ Deno.serve(async (req) => {
       });
     }
 
-    // INVITE NEW STAFF
-    if (action !== "invite") {
-      return respond({ error: "Invalid action." }, 400);
-    }
+    // INVITE STAFF
+    if (action === "invite") {
+      const email =
+        typeof body.email === "string"
+          ? body.email.trim().toLowerCase()
+          : "";
 
-    const email =
-      typeof body.email === "string"
-        ? body.email.trim().toLowerCase()
-        : "";
+      const role = body.role;
 
-    const role = body.role;
+      if (!email || !/^[^\s@]+@gmail\.com$/.test(email)) {
+        return respond(
+          { error: "Please enter a valid Gmail address." },
+          400
+        );
+      }
 
-    if (!email || !/^[^\s@]+@gmail\.com$/.test(email)) {
-      return respond(
-        { error: "Please enter a valid Gmail address." },
-        400
-      );
-    }
+      if (
+        typeof role !== "string" ||
+        !VALID_ROLES.includes(role as StaffRole)
+      ) {
+        return respond({ error: "Invalid staff role." }, 400);
+      }
 
-    if (
-      !["full_admin", "manager", "moderator"].includes(
-        typeof role === "string" ? role : ""
-      )
-    ) {
-      return respond({ error: "Invalid staff role." }, 400);
-    }
+      // Only Owner can invite a Full Admin.
+      if (role === "full_admin" && !isOwner) {
+        return respond(
+          { error: "Only the Owner can invite a Full Admin." },
+          403
+        );
+      }
 
-    let existingUser = null;
-    let page = 1;
-    const perPage = 1000;
+      let existingUser = null;
+      let page = 1;
+      const perPage = 1000;
 
-    while (!existingUser) {
-      const { data, error } =
-        await adminClient.auth.admin.listUsers({
-          page,
-          perPage,
-        });
+      while (!existingUser) {
+        const { data, error } =
+          await adminClient.auth.admin.listUsers({
+            page,
+            perPage,
+          });
 
-      if (error) throw error;
+        if (error) throw error;
 
-      existingUser =
-        data.users.find(
-          (user) => user.email?.toLowerCase() === email
-        ) ?? null;
+        existingUser =
+          data.users.find(
+            (user) => user.email?.toLowerCase() === email
+          ) ?? null;
 
-      if (data.users.length < perPage) break;
-      page++;
-    }
+        if (data.users.length < perPage) break;
+        page++;
+      }
 
-    if (existingUser) {
-      const { data: existingRole, error: existingRoleError } =
-        await adminClient
-          .from("staff_roles")
-          .select("user_id, role")
-          .eq("user_id", existingUser.id)
-          .maybeSingle();
+      if (existingUser) {
+        const { data: existingRole, error: existingRoleError } =
+          await adminClient
+            .from("staff_roles")
+            .select("user_id, role")
+            .eq("user_id", existingUser.id)
+            .maybeSingle();
 
-      if (existingRoleError) throw existingRoleError;
+        if (existingRoleError) throw existingRoleError;
 
-      if (existingRole) {
+        if (existingRole) {
+          return respond(
+            {
+              error: "This account already has a staff role.",
+              role: existingRole.role,
+            },
+            409
+          );
+        }
+
         return respond(
           {
-            error: "This account already has a staff role.",
-            role: existingRole.role,
+            error:
+              "An existing account was found without a staff role. Please review it before inviting.",
           },
           409
         );
       }
 
-      return respond(
-        {
-          error:
-            "An existing account was found without a staff role. Please review it before inviting.",
-        },
-        409
-      );
-    }
+      const { data: inviteData, error: inviteError } =
+        await adminClient.auth.admin.inviteUserByEmail(email, {
+          redirectTo: INVITE_REDIRECT,
+        });
 
-    const { data: inviteData, error: inviteError } =
-      await adminClient.auth.admin.inviteUserByEmail(email, {
-        redirectTo: INVITE_REDIRECT,
-      });
+      if (inviteError || !inviteData.user) {
+        return respond(
+          { error: inviteError?.message || "Invitation failed." },
+          400
+        );
+      }
 
-    if (inviteError || !inviteData.user) {
-      return respond(
-        { error: inviteError?.message || "Invitation failed." },
-        400
-      );
-    }
+      const staffUser = inviteData.user;
 
-    const staffUser = inviteData.user;
+      if (staffUser.id === OWNER_ID) {
+        return respond(
+          { error: "Owner account is protected." },
+          403
+        );
+      }
 
-    if (staffUser.id === OWNER_ID) {
-      return respond(
-        { error: "Owner account is protected." },
-        403
-      );
-    }
+      const { error: insertError } = await adminClient
+        .from("staff_roles")
+        .insert({
+          user_id: staffUser.id,
+          email,
+          role: role as StaffRole,
+          created_by: actor.id,
+        });
 
-    const { error: insertError } = await adminClient
-      .from("staff_roles")
-      .insert({
-        user_id: staffUser.id,
+      if (insertError) {
+        console.error("Staff role insert failed:", insertError);
+
+        await adminClient.auth.admin.deleteUser(staffUser.id);
+
+        return respond({ error: insertError.message }, 400);
+      }
+
+      return respond({
+        success: true,
+        message: "Staff invitation sent successfully.",
         email,
-        role: role as StaffRole,
-        created_by: actor.id,
+        role,
       });
-
-    if (insertError) {
-      console.error("Staff role insert failed:", insertError);
-
-      await adminClient.auth.admin.deleteUser(staffUser.id);
-
-      return respond({ error: insertError.message }, 400);
     }
 
-    return respond({
-      success: true,
-      message: "Staff invitation sent successfully.",
-      email,
-      role,
-    });
+    // UPDATE STAFF ROLE
+    if (action === "update_role") {
+      const userId = body.user_id;
+      const newRole = body.role;
+
+      if (!isValidUserId(userId)) {
+        return respond({ error: "Invalid staff user ID." }, 400);
+      }
+
+      if (userId === OWNER_ID) {
+        return respond(
+          { error: "Owner account is protected." },
+          403
+        );
+      }
+
+      if (
+        typeof newRole !== "string" ||
+        !VALID_ROLES.includes(newRole as StaffRole)
+      ) {
+        return respond({ error: "Invalid staff role." }, 400);
+      }
+
+      // Only Owner can grant Full Admin.
+      if (newRole === "full_admin" && !isOwner) {
+        return respond(
+          { error: "Only the Owner can assign Full Admin role." },
+          403
+        );
+      }
+
+      const { data: target, error: targetError } =
+        await adminClient
+          .from("staff_roles")
+          .select("user_id, role")
+          .eq("user_id", userId)
+          .maybeSingle();
+
+      if (targetError) throw targetError;
+
+      if (!target) {
+        return respond({ error: "Staff member not found." }, 404);
+      }
+
+      // Full Admin cannot change another Full Admin's role.
+      if (!isOwner && target.role === "full_admin") {
+        return respond(
+          { error: "Only the Owner can manage a Full Admin." },
+          403
+        );
+      }
+
+      const { data: updated, error: updateError } =
+        await adminClient
+          .from("staff_roles")
+          .update({ role: newRole })
+          .eq("user_id", userId)
+          .neq("user_id", OWNER_ID)
+          .select("user_id, email, role, created_at")
+          .maybeSingle();
+
+      if (updateError) throw updateError;
+
+      if (!updated) {
+        return respond(
+          { error: "Could not update staff role." },
+          400
+        );
+      }
+
+      return respond({
+        success: true,
+        message: "Staff role updated successfully.",
+        staff: updated,
+      });
+    }
+
+    // REMOVE STAFF ROLE
+    if (action === "remove") {
+      const userId = body.user_id;
+
+      if (!isValidUserId(userId)) {
+        return respond({ error: "Invalid staff user ID." }, 400);
+      }
+
+      if (userId === OWNER_ID) {
+        return respond(
+          { error: "Owner account is protected." },
+          403
+        );
+      }
+
+      const { data: target, error: targetError } =
+        await adminClient
+          .from("staff_roles")
+          .select("user_id, role")
+          .eq("user_id", userId)
+          .maybeSingle();
+
+      if (targetError) throw targetError;
+
+      if (!target) {
+        return respond({ error: "Staff member not found." }, 404);
+      }
+
+      // Full Admin cannot remove another Full Admin.
+      if (!isOwner && target.role === "full_admin") {
+        return respond(
+          { error: "Only the Owner can remove a Full Admin." },
+          403
+        );
+      }
+
+      // Remove staff role only. Do not delete the Auth account.
+      const { error: deleteError } = await adminClient
+        .from("staff_roles")
+        .delete()
+        .eq("user_id", userId)
+        .neq("user_id", OWNER_ID);
+
+      if (deleteError) throw deleteError;
+
+      return respond({
+        success: true,
+        message: "Staff role removed successfully.",
+      });
+    }
+
+    return respond({ error: "Invalid action." }, 400);
   } catch (error) {
     console.error("Staff function error:", error);
 
