@@ -34,6 +34,7 @@ export default function StaffManagementPage() {
   const [authorized, setAuthorized] = useState(false);
   const [currentRole, setCurrentRole] = useState("");
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [pendingRoles, setPendingRoles] = useState<Record<string, StaffRole>>({});
   const [loadingStaff, setLoadingStaff] = useState(false);
 
   const [email, setEmail] = useState("");
@@ -100,6 +101,7 @@ export default function StaffManagementPage() {
       );
 
       setStaff(safeStaff);
+      setPendingRoles({});
     } catch (error) {
       showMessage(
         error instanceof Error ? error.message : "Could not load staff.",
@@ -170,6 +172,7 @@ export default function StaffManagementPage() {
       void loadStaff();
     } else {
       setStaff([]);
+      setPendingRoles({});
     }
   }, [authorized, loadStaff]);
 
@@ -211,19 +214,47 @@ export default function StaffManagementPage() {
     }
   };
 
-  const handleRoleChange = async (
-    userId: string,
-    newRole: StaffRole
-  ) => {
+  // Dropdown changes stay pending until Save Changes is pressed.
+  const handleRoleChange = (userId: string, newRole: StaffRole) => {
     if (userId === OWNER_ID || updatingId || removingId) return;
 
-    setUpdatingId(userId);
+    const member = staff.find((item) => item.user_id === userId);
+    if (!member) return;
+
+    setPendingRoles((previous) => ({
+      ...previous,
+      [userId]: newRole,
+    }));
+
+    setMessage("");
+  };
+
+  const handleSaveRole = async (member: StaffMember) => {
+    if (
+      member.user_id === OWNER_ID ||
+      updatingId ||
+      removingId
+    ) {
+      return;
+    }
+
+    const newRole = pendingRoles[member.user_id];
+
+    if (!newRole || newRole === member.role) return;
+
+    const confirmed = window.confirm(
+      `Change ${member.email || "this staff member"} from ${roleLabels[member.role]} to ${roleLabels[newRole]}?`
+    );
+
+    if (!confirmed) return;
+
+    setUpdatingId(member.user_id);
     setMessage("");
 
     try {
       await invokeStaffAction({
         action: "update_role",
-        user_id: userId,
+        user_id: member.user_id,
         role: newRole,
       });
 
@@ -237,6 +268,14 @@ export default function StaffManagementPage() {
     } finally {
       setUpdatingId(null);
     }
+  };
+
+  const handleCancelRole = (userId: string) => {
+    setPendingRoles((previous) => {
+      const updated = { ...previous };
+      delete updated[userId];
+      return updated;
+    });
   };
 
   const handleRemove = async (member: StaffMember) => {
@@ -428,7 +467,7 @@ export default function StaffManagementPage() {
               </div>
 
               <p className="mt-4 text-xs text-gray-500">
-                Only Owner and Full Admin can manage staff. The Owner account is protected.
+                Owner and Full Admin can manage staff and assign Full Admin roles. The Owner account is protected.
               </p>
             </div>
 
@@ -456,7 +495,7 @@ export default function StaffManagementPage() {
             <button
               type="button"
               onClick={loadStaff}
-              disabled={loadingStaff}
+              disabled={loadingStaff || updatingId !== null || removingId !== null}
               className="rounded-xl border border-[#6f1d35] px-4 py-2 text-sm font-semibold text-[#6f1d35] hover:bg-[#faf5ef] disabled:opacity-50"
             >
               {loadingStaff ? "Refreshing..." : "Refresh List"}
@@ -479,85 +518,123 @@ export default function StaffManagementPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left">
+              <table className="w-full min-w-[760px] text-left">
                 <thead className="bg-[#faf5ef] text-xs uppercase tracking-wider text-gray-500">
                   <tr>
                     <th className="px-5 py-4">Staff Member</th>
-                    <th className="px-5 py-4">Role</th>
+                    <th className="px-5 py-4">Current Role</th>
+                    <th className="px-5 py-4">Change Role</th>
                     <th className="px-5 py-4">Joined</th>
                     <th className="px-5 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
 
                 <tbody className="divide-y divide-[#f0e7df]">
-                  {staff.map((member) => (
-                    <tr key={member.user_id} className="hover:bg-[#fffdfb]">
-                      <td className="px-5 py-4">
-                        <p className="font-semibold text-gray-800">
-                          {member.email || "Email unavailable"}
-                        </p>
-                        <p className="mt-1 text-xs text-gray-400">
-                          Staff Account
-                        </p>
-                      </td>
+                  {staff.map((member) => {
+                    const selectedRole =
+                      pendingRoles[member.user_id] ?? member.role;
 
-                      <td className="px-5 py-4">
-                        <div className="flex flex-col items-start gap-2">
+                    const hasChanges = selectedRole !== member.role;
+
+                    return (
+                      <tr key={member.user_id} className="hover:bg-[#fffdfb]">
+                        <td className="px-5 py-4">
+                          <p className="font-semibold text-gray-800">
+                            {member.email || "Email unavailable"}
+                          </p>
+                          <p className="mt-1 text-xs text-gray-400">
+                            Staff Account
+                          </p>
+                        </td>
+
+                        <td className="px-5 py-4">
                           <span className="rounded-full bg-[#f5e8e9] px-3 py-1 text-xs font-bold text-[#6f1d35]">
                             {roleLabels[member.role]}
                           </span>
+                        </td>
 
-                          <select
-                            aria-label={`Change role for ${member.email || "staff member"}`}
-                            value={member.role}
+                        <td className="px-5 py-4">
+                          <div className="flex flex-col items-start gap-2">
+                            <select
+                              aria-label={`Change role for ${member.email || "staff member"}`}
+                              value={selectedRole}
+                              disabled={
+                                updatingId !== null ||
+                                removingId !== null ||
+                                loadingStaff
+                              }
+                              onChange={(e) =>
+                                handleRoleChange(
+                                  member.user_id,
+                                  e.target.value as StaffRole
+                                )
+                              }
+                              className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-[#6f1d35] disabled:opacity-50"
+                            >
+                              <option value="full_admin">Full Admin</option>
+                              <option value="manager">Manager</option>
+                              <option value="moderator">Moderator</option>
+                            </select>
+
+                            {hasChanges && (
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveRole(member)}
+                                  disabled={
+                                    updatingId !== null ||
+                                    removingId !== null
+                                  }
+                                  className="rounded-lg bg-[#6f1d35] px-3 py-2 text-xs font-bold text-white hover:bg-[#541329] disabled:opacity-50"
+                                >
+                                  {updatingId === member.user_id
+                                    ? "Saving..."
+                                    : "Save Changes"}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCancelRole(member.user_id)
+                                  }
+                                  disabled={
+                                    updatingId !== null ||
+                                    removingId !== null
+                                  }
+                                  className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-5 py-4 text-sm text-gray-500">
+                          {member.created_at
+                            ? new Date(member.created_at).toLocaleDateString()
+                            : "—"}
+                        </td>
+
+                        <td className="px-5 py-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemove(member)}
                             disabled={
-                              updatingId === member.user_id ||
-                              removingId !== null
+                              removingId !== null ||
+                              updatingId !== null ||
+                              loadingStaff
                             }
-                            onChange={(e) =>
-                              handleRoleChange(
-                                member.user_id,
-                                e.target.value as StaffRole
-                              )
-                            }
-                            className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-gray-700 outline-none focus:border-[#6f1d35] disabled:opacity-50"
+                            className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                           >
-                            <option value="full_admin">Full Admin</option>
-                            <option value="manager">Manager</option>
-                            <option value="moderator">Moderator</option>
-                          </select>
-
-                          {updatingId === member.user_id && (
-                            <p className="text-xs text-gray-400">
-                              Updating...
-                            </p>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-4 text-sm text-gray-500">
-                        {member.created_at
-                          ? new Date(member.created_at).toLocaleDateString()
-                          : "—"}
-                      </td>
-
-                      <td className="px-5 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleRemove(member)}
-                          disabled={
-                            removingId === member.user_id ||
-                            updatingId !== null
-                          }
-                          className="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
-                        >
-                          {removingId === member.user_id
-                            ? "Removing..."
-                            : "Remove"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                            {removingId === member.user_id
+                              ? "Removing..."
+                              : "Remove"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -569,7 +646,7 @@ export default function StaffManagementPage() {
             Security & Account Protection
           </h3>
           <p className="mt-2 text-sm leading-6 text-gray-600">
-            The Owner account must never appear in this list or be changed or removed by staff. Staff operations are sent through the invite-staff Edge Function. Removing a staff member removes their staff role, not their Supabase login account.
+            The Owner account must never appear in this list or be changed or removed by staff. Both Owner and Full Admin can assign Full Admin roles. Staff operations are sent through the invite-staff Edge Function. Removing a staff member removes their staff role, not their Supabase login account.
           </p>
         </div>
       </div>
