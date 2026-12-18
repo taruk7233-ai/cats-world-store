@@ -21,10 +21,7 @@ const VALID_ROLES: StaffRole[] = [
   "moderator",
 ];
 
-function respond(
-  body: Record<string, unknown>,
-  status = 200
-) {
+function respond(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -263,14 +260,7 @@ Deno.serve(async (req) => {
         return respond({ error: "Invalid staff role." }, 400);
       }
 
-      // Only Owner can invite a Full Admin.
-      if (role === "full_admin" && !isOwner) {
-        return respond(
-          { error: "Only the Owner can invite a Full Admin." },
-          403
-        );
-      }
-
+      // Owner and Full Admin can invite a Full Admin.
       let existingUser = null;
       let page = 1;
       const perPage = 1000;
@@ -391,14 +381,6 @@ Deno.serve(async (req) => {
         return respond({ error: "Invalid staff role." }, 400);
       }
 
-      // Only Owner can grant Full Admin.
-      if (newRole === "full_admin" && !isOwner) {
-        return respond(
-          { error: "Only the Owner can assign Full Admin role." },
-          403
-        );
-      }
-
       const { data: target, error: targetError } =
         await adminClient
           .from("staff_roles")
@@ -410,14 +392,6 @@ Deno.serve(async (req) => {
 
       if (!target) {
         return respond({ error: "Staff member not found." }, 404);
-      }
-
-      // Full Admin cannot change another Full Admin's role.
-      if (!isOwner && target.role === "full_admin") {
-        return respond(
-          { error: "Only the Owner can manage a Full Admin." },
-          403
-        );
       }
 
       const { data: updated, error: updateError } =
@@ -473,15 +447,7 @@ Deno.serve(async (req) => {
         return respond({ error: "Staff member not found." }, 404);
       }
 
-      // Full Admin cannot remove another Full Admin.
-      if (!isOwner && target.role === "full_admin") {
-        return respond(
-          { error: "Only the Owner can remove a Full Admin." },
-          403
-        );
-      }
-
-      // Remove staff role only. Do not delete the Auth account.
+      // Owner and Full Admin can remove any staff except Owner.
       const { error: deleteError } = await adminClient
         .from("staff_roles")
         .delete()
