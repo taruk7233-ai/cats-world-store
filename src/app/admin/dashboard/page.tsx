@@ -31,15 +31,7 @@ type Product = {
   is_active: boolean;
 };
 
-type DashboardData = {
-  orders: Order[];
-  products: Product[];
-};
-
-const menus: Record<
-  Role,
-  { name: string; url: string; icon: string; description: string }[]
-> = {
+const menus: Record<Role, any[]> = {
   owner: [
     { name: "Dashboard", url: "/admin/dashboard", icon: "📊", description: "Store overview" },
     { name: "Orders", url: "/admin/orders", icon: "📦", description: "Manage customer orders" },
@@ -84,8 +76,9 @@ function money(value: number) {
   })}`;
 }
 
-function getCustomerName(customer: any) {
+function customerName(customer: any) {
   if (!customer) return "Guest";
+
   if (typeof customer === "string") {
     try {
       customer = JSON.parse(customer);
@@ -94,18 +87,13 @@ function getCustomerName(customer: any) {
     }
   }
 
-  return (
-    customer.name ||
-    customer.fullName ||
-    customer.full_name ||
-    customer.customer_name ||
-    customer.email ||
-    "Guest"
-  );
+  return customer.name || customer.fullName ||
+    customer.full_name || customer.customer_name ||
+    customer.email || "Guest";
 }
 
-function getBestSellingProducts(orders: Order[]) {
-  const sales: Record<string, { name: string; quantity: number }> = {};
+function getBestSelling(orders: Order[]) {
+  const sales: Record<string, number> = {};
 
   orders.forEach((order) => {
     let items = order.items;
@@ -121,59 +109,82 @@ function getBestSellingProducts(orders: Order[]) {
     if (!Array.isArray(items)) return;
 
     items.forEach((item: any) => {
-      const name =
-        item.name ||
-        item.product_name ||
-        item.title ||
-        item.product?.name;
+      const name = item.name || item.product_name ||
+        item.title || item.product?.name;
 
       if (!name) return;
 
-      const quantity = Number(
-        item.quantity || item.qty || item.count || 1
-      );
-
-      if (!sales[name]) {
-        sales[name] = { name, quantity: 0 };
-      }
-
-      sales[name].quantity += quantity;
+      sales[name] = (sales[name] || 0) +
+        Number(item.quantity || item.qty || item.count || 1);
     });
   });
 
-  return Object.values(sales)
+  return Object.entries(sales)
+    .map(([name, quantity]) => ({ name, quantity }))
     .sort((a, b) => b.quantity - a.quantity)
     .slice(0, 5);
 }
 
 function getMonthlySales(orders: Order[]) {
-  const months = [];
-
-  for (let i = 5; i >= 0; i--) {
+  return Array.from({ length: 6 }, (_, index) => {
     const date = new Date();
     date.setDate(1);
-    date.setMonth(date.getMonth() - i);
-
-    const year = date.getFullYear();
-    const month = date.getMonth();
+    date.setMonth(date.getMonth() - (5 - index));
 
     const total = orders
       .filter((order) => {
-        const orderDate = new Date(order.created_at);
-        return (
-          orderDate.getFullYear() === year &&
-          orderDate.getMonth() === month
-        );
+        const d = new Date(order.created_at);
+        return d.getFullYear() === date.getFullYear() &&
+          d.getMonth() === date.getMonth();
       })
       .reduce((sum, order) => sum + Number(order.total || 0), 0);
 
-    months.push({
+    return {
       label: date.toLocaleDateString("en", { month: "short" }),
       total,
-    });
-  }
+    };
+  });
+}
 
-  return months;
+function getSales(orders: Order[]) {
+  const now = new Date();
+
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
+  const weekStart = new Date(now);
+  const day = (weekStart.getDay() + 6) % 7;
+  weekStart.setDate(weekStart.getDate() - day);
+  weekStart.setHours(0, 0, 0, 0);
+
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const sum = (start?: Date) =>
+    orders
+      .filter((order) => {
+        const date = new Date(order.created_at);
+        return !start || date >= start;
+      })
+      .reduce((total, order) => total + Number(order.total || 0), 0);
+
+  return {
+    today: sum(todayStart),
+    week: sum(weekStart),
+    month: sum(monthStart),
+    all: sum(),
+  };
+}
+
+function getStatusColor(status: string) {
+  const s = status.toLowerCase();
+
+  if (s.includes("pending")) return "bg-yellow-100 text-yellow-800";
+  if (s.includes("processing")) return "bg-blue-100 text-blue-800";
+  if (s.includes("shipped")) return "bg-purple-100 text-purple-800";
+  if (s.includes("deliver")) return "bg-green-100 text-green-800";
+  if (s.includes("cancel")) return "bg-red-100 text-red-800";
+
+  return "bg-gray-100 text-gray-700";
 }
 
 export default function AdminDashboard() {
@@ -183,10 +194,8 @@ export default function AdminDashboard() {
   const [dataLoading, setDataLoading] = useState(false);
   const [error, setError] = useState("");
   const [dataError, setDataError] = useState("");
-  const [dashboard, setDashboard] = useState<DashboardData>({
-    orders: [],
-    products: [],
-  });
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -239,39 +248,47 @@ export default function AdminDashboard() {
           setDataLoading(true);
         }
 
-        const [ordersResult, productsResult] = await Promise.all([
-          supabase
+        // Load all orders in pages instead of limiting to 500.
+        const allOrders: Order[] = [];
+        let offset = 0;
+        const pageSize = 1000;
+
+        while (true) {
+          const { data, error: ordersError } = await supabase
             .from("orders")
             .select("order_id, customer, items, total, status, created_at")
             .order("created_at", { ascending: false })
-            .limit(500),
+            .range(offset, offset + pageSize - 1);
 
-          supabase
+          if (ordersError) throw ordersError;
+
+          const batch = (data || []) as Order[];
+          allOrders.push(...batch);
+
+          if (batch.length < pageSize) break;
+          offset += pageSize;
+        }
+
+        const { data: productData, error: productsError } =
+          await supabase
             .from("products")
             .select("id, name, price, category, stock, is_active")
-            .order("created_at", { ascending: false }),
-        ]);
+            .order("created_at", { ascending: false });
 
-        if (ordersResult.error) throw ordersResult.error;
-        if (productsResult.error) throw productsResult.error;
+        if (productsError) throw productsError;
 
         if (active) {
-          setDashboard({
-            orders: (ordersResult.data || []) as Order[],
-            products: (productsResult.data || []) as Product[],
-          });
+          setOrders(allOrders);
+          setProducts((productData || []) as Product[]);
         }
       } catch (err) {
         if (active) {
-          if (!role) {
-            setError(
-              err instanceof Error ? err.message : "Something went wrong."
-            );
-          } else {
-            setDataError(
-              err instanceof Error ? err.message : "Could not load store data."
-            );
-          }
+          const message = err instanceof Error
+            ? err.message
+            : "Something went wrong.";
+
+          if (!role) setError(message);
+          else setDataError(message);
         }
       } finally {
         if (active) {
@@ -329,11 +346,8 @@ export default function AdminDashboard() {
   if (!role) return null;
 
   const roleMenus = menus[role];
-  const orders = dashboard.orders;
-  const products = dashboard.products;
-
   const pendingOrders = orders.filter(
-    (order) => order.status?.toLowerCase() === "pending"
+    (o) => o.status?.toLowerCase() === "pending"
   );
 
   const totalOrderValue = orders.reduce(
@@ -341,54 +355,37 @@ export default function AdminDashboard() {
     0
   );
 
-  const activeProducts = products.filter(
-    (product) => product.is_active
+  const activeProducts = products.filter((p) => p.is_active);
+  const lowStock = activeProducts.filter(
+    (p) => Number(p.stock) > 0 && Number(p.stock) <= 5
+  );
+  const outOfStock = activeProducts.filter(
+    (p) => Number(p.stock) <= 0
   );
 
-  const lowStockProducts = activeProducts.filter(
-    (product) => Number(product.stock) <= 5
-  );
-
-  const recentOrders = orders.slice(0, 5);
-  const bestSelling = getBestSellingProducts(orders);
+  const sales = getSales(orders);
   const monthlySales = getMonthlySales(orders);
-
   const maxSales = Math.max(
-    ...monthlySales.map((month) => month.total),
+    ...monthlySales.map((m) => m.total),
     1
   );
 
+  const bestSelling = getBestSelling(orders);
+  const recentOrders = orders.slice(0, 5);
+
+  const statusCounts = orders.reduce((result, order) => {
+    const status = order.status || "Unknown";
+    result[status] = (result[status] || 0) + 1;
+    return result;
+  }, {} as Record<string, number>);
+
   const stats = [
-    {
-      title: "Total Orders",
-      value: orders.length.toString(),
-      icon: "📦",
-      description: "Orders recorded",
-    },
-    {
-      title: "Pending Orders",
-      value: pendingOrders.length.toString(),
-      icon: "⏳",
-      description: "Waiting for processing",
-    },
-    {
-      title: "Total Order Value",
-      value: money(totalOrderValue),
-      icon: "💰",
-      description: "Value of loaded orders",
-    },
-    {
-      title: "Active Products",
-      value: activeProducts.length.toString(),
-      icon: "🐱",
-      description: "Products currently active",
-    },
-    {
-      title: "Low Stock",
-      value: lowStockProducts.length.toString(),
-      icon: "⚠️",
-      description: "Products with 5 or fewer units",
-    },
+    { title: "Total Orders", value: orders.length.toString(), icon: "📦", note: "All recorded orders" },
+    { title: "Pending Orders", value: pendingOrders.length.toString(), icon: "⏳", note: "Waiting for processing" },
+    { title: "Total Order Value", value: money(totalOrderValue), icon: "💰", note: "All recorded order values" },
+    { title: "Active Products", value: activeProducts.length.toString(), icon: "🐱", note: "Currently active products" },
+    { title: "Low Stock", value: lowStock.length.toString(), icon: "⚠️", note: "1–5 units remaining" },
+    { title: "Out of Stock", value: outOfStock.length.toString(), icon: "🚫", note: "No stock available" },
   ];
 
   return (
@@ -413,21 +410,27 @@ export default function AdminDashboard() {
 
       <section className="max-w-7xl mx-auto p-5 md:p-8">
         <div className="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-pink-100 mb-8">
-          <p className="text-sm text-gray-500 font-medium">
-            WELCOME BACK
-          </p>
-
+          <p className="text-sm text-gray-500 font-medium">WELCOME BACK</p>
           <h2 className="text-2xl md:text-3xl font-bold mt-2">
             Welcome, {roleLabels[role]}!
           </h2>
-
           <p className="text-gray-600 mt-2 break-all">{email}</p>
-
           <div className="mt-5 inline-flex items-center gap-2 bg-pink-100 text-[#781d35] px-4 py-2 rounded-full text-sm font-bold">
-            <span>👑</span>
-            {roleLabels[role]}
+            👑 {roleLabels[role]}
           </div>
         </div>
+
+        {dataError && (
+          <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 mb-5">
+            Dashboard data error: {dataError}
+            <button
+              onClick={() => window.location.reload()}
+              className="underline font-bold ml-2"
+            >
+              Try Again
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
           <div>
@@ -441,40 +444,124 @@ export default function AdminDashboard() {
           </span>
         </div>
 
-        {dataError && (
-          <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 mb-5">
-            Could not load dashboard data: {dataError}
-            <button
-              onClick={() => window.location.reload()}
-              className="underline font-bold ml-2"
-            >
-              Try Again
-            </button>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
           {stats.map((stat) => (
-            <div
-              key={stat.title}
-              className="bg-white border border-pink-100 rounded-2xl p-5 shadow-sm"
-            >
+            <div key={stat.title} className="bg-white border border-pink-100 rounded-2xl p-5 shadow-sm">
               <div className="flex justify-between items-center">
-                <p className="text-sm text-gray-500 font-medium">
-                  {stat.title}
-                </p>
+                <p className="text-sm text-gray-500 font-medium">{stat.title}</p>
                 <span className="text-3xl">{stat.icon}</span>
               </div>
               <h3 className="text-2xl font-bold text-[#781d35] mt-4 break-words">
                 {stat.value}
               </h3>
-              <p className="text-xs text-gray-400 mt-2">
-                {stat.description}
-              </p>
+              <p className="text-xs text-gray-400 mt-2">{stat.note}</p>
             </div>
           ))}
         </div>
 
+        {/* Sales Summary */}
+        <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm mb-8">
+          <h3 className="text-lg font-bold">Sales Summary</h3>
+          <p className="text-sm text-gray-500 mt-1">
+            Order value by date range
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5">
+            {[
+              { label: "Today", value: sales.today, icon: "☀️" },
+              { label: "This Week", value: sales.week, icon: "📅" },
+              { label: "This Month", value: sales.month, icon: "📈" },
+              { label: "All Time", value: sales.all, icon: "💎" },
+            ].map((item) => (
+              <div key={item.label} className="rounded-xl bg-[#fff8f3] border border-pink-100 p-5">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-500">{item.label}</span>
+                  <span className="text-2xl">{item.icon}</span>
+                </div>
+                <p className="text-xl font-bold text-[#781d35] mt-3">
+                  {money(item.value)}
+                </p>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400 mt-4">
+            Values include all order statuses, including pending and cancelled orders.
+          </p>
+        </div>
+
+        {/* Order Status */}
+        <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm mb-8">
+          <h3 className="text-lg font-bold">Order Status Overview</h3>
+          <p className="text-sm text-gray-500 mt-1">
+            Number of orders in each status
+          </p>
+
+          {Object.keys(statusCounts).length === 0 ? (
+            <p className="text-center text-gray-400 py-8">No orders found.</p>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mt-5">
+              {Object.entries(statusCounts).map(([status, count]) => (
+                <div key={status} className="rounded-xl border border-pink-100 p-4">
+                  <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${getStatusColor(status)}`}>
+                    {status}
+                  </span>
+                  <p className="text-2xl font-bold text-[#781d35] mt-3">
+                    {count}
+                  </p>
+                  <p className="text-xs text-gray-400">Orders</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Stock Alerts */}
+        <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm mb-8">
+          <div className="flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 className="text-lg font-bold">Stock Alerts</h3>
+              <p className="text-sm text-gray-500 mt-1">
+                Products that need restocking
+              </p>
+            </div>
+            <a href="/admin/products" className="text-sm font-bold text-[#781d35] hover:underline">
+              Manage Products →
+            </a>
+          </div>
+
+          {lowStock.length === 0 && outOfStock.length === 0 ? (
+            <div className="text-center py-8 text-gray-400">
+              <div className="text-4xl mb-2">✅</div>
+              All active products have sufficient stock.
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {outOfStock.map((product) => (
+                <div key={product.id} className="flex justify-between items-center gap-3 rounded-xl bg-red-50 border border-red-100 p-4">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-red-800 truncate">{product.name}</p>
+                    <p className="text-xs text-red-600 mt-1">Out of stock</p>
+                  </div>
+                  <span className="text-sm font-bold text-red-700 shrink-0">0 units</span>
+                </div>
+              ))}
+
+              {lowStock.map((product) => (
+                <div key={product.id} className="flex justify-between items-center gap-3 rounded-xl bg-yellow-50 border border-yellow-100 p-4">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-yellow-900 truncate">{product.name}</p>
+                    <p className="text-xs text-yellow-700 mt-1">Low stock</p>
+                  </div>
+                  <span className="text-sm font-bold text-yellow-800 shrink-0">
+                    {product.stock} units
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Monthly Sales and Best Selling */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-8">
           <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm">
             <h3 className="text-lg font-bold">Monthly Sales</h3>
@@ -484,39 +571,26 @@ export default function AdminDashboard() {
 
             <div className="flex items-end gap-3 h-48 mt-8">
               {monthlySales.map((month) => (
-                <div
-                  key={month.label}
-                  className="flex-1 flex flex-col items-center justify-end h-full"
-                >
+                <div key={month.label} className="flex-1 flex flex-col items-center justify-end h-full">
                   <span className="text-[10px] text-gray-500 mb-2 text-center">
-                    {month.total > 0
-                      ? Math.round(month.total).toLocaleString("en-SA")
-                      : ""}
+                    {month.total > 0 ? Math.round(month.total).toLocaleString("en-SA") : ""}
                   </span>
                   <div className="w-full flex-1 flex items-end">
                     <div
-                      className="w-full bg-[#781d35] rounded-t-lg min-h-[3px] transition-all"
-                      style={{
-                        height: `${(month.total / maxSales) * 100}%`,
-                      }}
+                      className="w-full bg-[#781d35] rounded-t-lg min-h-[3px]"
+                      style={{ height: `${(month.total / maxSales) * 100}%` }}
                     />
                   </div>
-                  <span className="text-xs text-gray-500 mt-2">
-                    {month.label}
-                  </span>
+                  <span className="text-xs text-gray-500 mt-2">{month.label}</span>
                 </div>
               ))}
             </div>
-
-            <p className="text-xs text-gray-400 mt-5">
-              Based on all orders with recorded dates.
-            </p>
           </div>
 
           <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm">
             <h3 className="text-lg font-bold">Best Selling Products</h3>
             <p className="text-sm text-gray-500 mt-1">
-              Based on product quantities in recorded orders
+              Based on quantities in recorded orders
             </p>
 
             {bestSelling.length === 0 ? (
@@ -527,17 +601,12 @@ export default function AdminDashboard() {
             ) : (
               <div className="mt-5 space-y-4">
                 {bestSelling.map((product, index) => (
-                  <div
-                    key={product.name}
-                    className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3 last:border-0"
-                  >
+                  <div key={product.name} className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3 last:border-0">
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="bg-pink-50 text-[#781d35] rounded-lg w-9 h-9 flex items-center justify-center font-bold shrink-0">
                         {index + 1}
                       </span>
-                      <span className="font-semibold text-sm truncate">
-                        {product.name}
-                      </span>
+                      <span className="font-semibold text-sm truncate">{product.name}</span>
                     </div>
                     <span className="text-sm font-bold text-[#781d35] shrink-0">
                       {product.quantity} sold
@@ -549,6 +618,7 @@ export default function AdminDashboard() {
           </div>
         </div>
 
+        {/* Recent Orders */}
         <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm mb-8">
           <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
             <div>
@@ -557,10 +627,7 @@ export default function AdminDashboard() {
                 Your latest customer orders
               </p>
             </div>
-            <a
-              href="/admin/orders"
-              className="text-sm font-bold text-[#781d35] hover:underline"
-            >
+            <a href="/admin/orders" className="text-sm font-bold text-[#781d35] hover:underline">
               View All →
             </a>
           </div>
@@ -584,28 +651,17 @@ export default function AdminDashboard() {
                 </thead>
                 <tbody>
                   {recentOrders.map((order, index) => (
-                    <tr
-                      key={`${order.order_id}-${index}`}
-                      className="border-b border-gray-100 last:border-0"
-                    >
-                      <td className="py-4 pr-4 font-semibold">
-                        {order.order_id || "—"}
-                      </td>
+                    <tr key={`${order.order_id}-${index}`} className="border-b border-gray-100 last:border-0">
+                      <td className="py-4 pr-4 font-semibold">{order.order_id || "—"}</td>
+                      <td className="py-4 pr-4">{customerName(order.customer)}</td>
+                      <td className="py-4 pr-4 font-semibold">{money(Number(order.total || 0))}</td>
                       <td className="py-4 pr-4">
-                        {getCustomerName(order.customer)}
-                      </td>
-                      <td className="py-4 pr-4 font-semibold">
-                        {money(Number(order.total || 0))}
-                      </td>
-                      <td className="py-4 pr-4">
-                        <span className="inline-block bg-pink-50 text-[#781d35] px-3 py-1 rounded-full text-xs font-bold">
+                        <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${getStatusColor(order.status || "")}`}>
                           {order.status || "Unknown"}
                         </span>
                       </td>
                       <td className="py-4 whitespace-nowrap text-gray-500">
-                        {order.created_at
-                          ? new Date(order.created_at).toLocaleDateString("en-SA")
-                          : "—"}
+                        {order.created_at ? new Date(order.created_at).toLocaleDateString("en-SA") : "—"}
                       </td>
                     </tr>
                   ))}
@@ -615,6 +671,7 @@ export default function AdminDashboard() {
           )}
         </div>
 
+        {/* Admin Sections */}
         <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
           <div>
             <h2 className="text-2xl font-bold">Admin Sections</h2>
@@ -640,11 +697,8 @@ export default function AdminDashboard() {
                   →
                 </span>
               </div>
-
               <h3 className="font-bold text-lg mt-5">{item.name}</h3>
-              <p className="text-sm text-gray-500 mt-2">
-                {item.description}
-              </p>
+              <p className="text-sm text-gray-500 mt-2">{item.description}</p>
             </a>
           ))}
         </div>
