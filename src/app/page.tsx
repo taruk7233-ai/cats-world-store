@@ -420,20 +420,31 @@ export default function Home() {
           {filteredProducts.map((product) => (
             <article key={product.id} className="group">
 
-              <div className="overflow-hidden bg-[#f4eae1]">
+              {/* Clickable Product Image */}
+              <a
+                href={`/products/${product.id}`}
+                aria-label={`View ${product.name}`}
+                className="block overflow-hidden bg-[#f4eae1] cursor-pointer"
+              >
                 <img
                   src={product.image}
                   alt={product.name}
                   className="w-full h-44 md:h-64 object-cover group-hover:scale-105 transition duration-500"
                 />
-              </div>
+              </a>
 
               <p className="text-[10px] tracking-widest text-[#a77b45] mt-4">
                 {product.category.toUpperCase()}
               </p>
 
+              {/* Clickable Product Name */}
               <h3 className="font-serif text-base md:text-lg mt-1">
-                {product.name}
+                <a
+                  href={`/products/${product.id}`}
+                  className="hover:text-[#a77b45] transition"
+                >
+                  {product.name}
+                </a>
               </h3>
 
               <div className="flex items-center justify-between gap-2 mt-3">
