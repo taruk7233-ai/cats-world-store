@@ -135,6 +135,7 @@ export default function ReportsPage() {
           .maybeSingle();
 
         if (roleError) throw roleError;
+
         currentRole = staff?.role || "";
       }
 
@@ -150,7 +151,9 @@ export default function ReportsPage() {
       for (let from = 0; ; from += batchSize) {
         const { data, error: ordersError } = await supabase
           .from("orders")
-          .select("id,order_id,total,subtotal,delivery,status,created_at,customer,items")
+          .select(
+            "id,order_id,total,subtotal,delivery,status,created_at,customer,items"
+          )
           .order("created_at", { ascending: false })
           .range(from, from + batchSize - 1);
 
@@ -189,9 +192,16 @@ export default function ReportsPage() {
         processing: 0,
         validCount: 0,
         totalOrders: 0,
-        monthly: [],
-        statusBreakdown: [],
-        bestProducts: [],
+        monthly: [] as {
+          name: string;
+          revenue: number;
+          count: number;
+        }[],
+        statusBreakdown: [] as {
+          name: string;
+          count: number;
+        }[],
+        bestProducts: [] as ProductSale[],
         todaySales: 0,
         weekSales: 0,
         monthSales: 0,
@@ -204,18 +214,27 @@ export default function ReportsPage() {
       (order) => !isCancelled(order.status)
     );
 
-    const revenue = validOrders.reduce(
-      (sum, order) => sum + Number(order.total || 0),
-      0
-    );
+    const sumOrders = (list: Order[]) =>
+      list.reduce(
+        (sum, order) => sum + Number(order.total || 0),
+        0
+      );
 
-    const pending = orders.filter(isPending).length;
-    const delivered = orders.filter((order) =>
-      isDelivered(order.status)
+    const revenue = sumOrders(validOrders);
+
+    // Correctly pass each order's status to isPending.
+    const pending = orders.filter(
+      (order) => isPending(order.status)
     ).length;
-    const cancelled = orders.filter((order) =>
-      isCancelled(order.status)
+
+    const delivered = orders.filter(
+      (order) => isDelivered(order.status)
     ).length;
+
+    const cancelled = orders.filter(
+      (order) => isCancelled(order.status)
+    ).length;
+
     const processing = orders.filter(
       (order) => statusName(order.status) === "processing"
     ).length;
@@ -242,10 +261,7 @@ export default function ReportsPage() {
           month: "short",
           year: "2-digit",
         }),
-        revenue: monthOrders.reduce(
-          (sum, order) => sum + Number(order.total || 0),
-          0
-        ),
+        revenue: sumOrders(monthOrders),
         count: monthOrders.length,
       };
     });
@@ -316,9 +332,6 @@ export default function ReportsPage() {
       );
     });
 
-    const sumOrders = (list: Order[]) =>
-      list.reduce((sum, order) => sum + Number(order.total || 0), 0);
-
     return {
       revenue,
       pending,
@@ -360,7 +373,9 @@ export default function ReportsPage() {
           <h1 className="text-2xl font-bold text-[#651d32]">
             Reports Access
           </h1>
+
           <p className="mt-3 text-red-600">{error}</p>
+
           <button
             onClick={loadReports}
             className="mt-6 rounded-xl bg-[#651d32] px-6 py-3 font-semibold text-white"
@@ -379,6 +394,26 @@ export default function ReportsPage() {
     { label: "Delivered Orders", value: stats.delivered, icon: "✓" },
   ];
 
+  const salesCards: {
+    label: string;
+    value: string | number;
+  }[] = [
+    { label: "Today’s Sales", value: money(stats.todaySales) },
+    { label: "This Week", value: money(stats.weekSales) },
+    { label: "This Month", value: money(stats.monthSales) },
+    { label: "Non-cancelled Orders", value: stats.validCount },
+  ];
+
+  const performanceRows: {
+    label: string;
+    value: number;
+  }[] = [
+    { label: "Processing Orders", value: stats.processing },
+    { label: "Pending Orders", value: stats.pending },
+    { label: "Delivered Orders", value: stats.delivered },
+    { label: "Cancelled Orders", value: stats.cancelled },
+  ];
+
   return (
     <main className="min-h-screen bg-[#faf7f2] p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-7xl">
@@ -387,9 +422,11 @@ export default function ReportsPage() {
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[#a16b78]">
               Cat’s World • Business Insights
             </p>
+
             <h1 className="mt-2 text-3xl font-bold text-[#651d32]">
               Reports & Analytics
             </h1>
+
             <p className="mt-2 text-sm text-gray-500">
               Monitor your store performance, sales and products.
             </p>
@@ -399,6 +436,7 @@ export default function ReportsPage() {
             <span className="rounded-full bg-white px-4 py-2 text-sm font-semibold capitalize text-[#651d32] shadow-sm">
               {role.replace("_", " ")}
             </span>
+
             <button
               onClick={() => {
                 setRefreshing(true);
@@ -422,10 +460,12 @@ export default function ReportsPage() {
                 <p className="text-sm font-medium text-gray-500">
                   {item.label}
                 </p>
+
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f7edf0] text-lg font-bold text-[#8a304b]">
                   {item.icon}
                 </span>
               </div>
+
               <p className="mt-5 break-words text-2xl font-bold text-[#651d32]">
                 {item.value}
               </p>
@@ -434,19 +474,14 @@ export default function ReportsPage() {
         </section>
 
         <section className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            ["Today’s Sales", money(stats.todaySales)],
-            ["This Week", money(stats.weekSales)],
-            ["This Month", money(stats.monthSales)],
-            ["Non-cancelled Orders", stats.validCount],
-          ].map(([label, value]) => (
+          {salesCards.map((item) => (
             <div
-              key={label}
+              key={item.label}
               className="rounded-2xl border border-[#eee5e1] bg-white p-5 shadow-sm"
             >
-              <p className="text-sm text-gray-500">{label}</p>
+              <p className="text-sm text-gray-500">{item.label}</p>
               <p className="mt-2 text-xl font-bold text-[#651d32]">
-                {value}
+                {item.value}
               </p>
             </div>
           ))}
@@ -457,6 +492,7 @@ export default function ReportsPage() {
             <h2 className="text-xl font-bold text-[#651d32]">
               Monthly Sales Overview
             </h2>
+
             <p className="mt-1 text-sm text-gray-500">
               Last six months • Cancelled orders excluded
             </p>
@@ -470,25 +506,32 @@ export default function ReportsPage() {
                   <span className="text-center text-xs font-semibold text-[#651d32]">
                     {month.revenue.toFixed(0)}
                   </span>
+
                   <div
                     className="w-full max-w-16 rounded-t-lg bg-[#8a304b] transition-all"
                     style={{
                       height: `${
                         month.revenue > 0
-                          ? Math.max((month.revenue / maxRevenue) * 75, 5)
+                          ? Math.max(
+                              (month.revenue / maxRevenue) * 75,
+                              5
+                            )
                           : 0
                       }%`,
                     }}
                   />
+
                   <span className="text-center text-xs font-medium text-gray-500">
                     {month.name}
                   </span>
+
                   <span className="text-[10px] text-gray-400">
                     {month.count} orders
                   </span>
                 </div>
               ))}
             </div>
+
             <p className="mt-4 text-xs text-gray-400">
               Amounts are shown in SAR.
             </p>
@@ -498,6 +541,7 @@ export default function ReportsPage() {
             <h2 className="text-xl font-bold text-[#651d32]">
               Order Status
             </h2>
+
             <p className="mt-1 text-sm text-gray-500">
               All recorded orders
             </p>
@@ -519,10 +563,12 @@ export default function ReportsPage() {
                         <span className="font-medium capitalize text-gray-700">
                           {item.name}
                         </span>
+
                         <span className="font-bold text-[#651d32]">
                           {item.count}
                         </span>
                       </div>
+
                       <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                         <div
                           className="h-full rounded-full bg-[#8a304b]"
@@ -542,6 +588,7 @@ export default function ReportsPage() {
             <h2 className="text-xl font-bold text-[#651d32]">
               Best Selling Products
             </h2>
+
             <p className="mt-1 text-sm text-gray-500">
               Ranked by units sold • Cancelled orders excluded
             </p>
@@ -561,15 +608,18 @@ export default function ReportsPage() {
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f1e2e7] font-bold text-[#651d32]">
                         {index + 1}
                       </span>
+
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-[#651d32]">
                           {product.name}
                         </p>
+
                         <p className="text-xs text-gray-500">
                           {product.quantity} units sold
                         </p>
                       </div>
                     </div>
+
                     <p className="shrink-0 text-sm font-bold text-[#651d32]">
                       {money(product.revenue)}
                     </p>
@@ -583,26 +633,23 @@ export default function ReportsPage() {
             <h2 className="text-xl font-bold text-[#651d32]">
               Order Performance
             </h2>
+
             <p className="mt-1 text-sm text-gray-500">
               Current order summary
             </p>
 
             <div className="mt-5 space-y-3">
-              {[
-                ["Processing Orders", stats.processing],
-                ["Pending Orders", stats.pending],
-                ["Delivered Orders", stats.delivered],
-                ["Cancelled Orders", stats.cancelled],
-              ].map(([label, value]) => (
+              {performanceRows.map((item) => (
                 <div
-                  key={label}
+                  key={item.label}
                   className="flex items-center justify-between rounded-xl bg-[#faf7f2] p-4"
                 >
                   <span className="text-sm font-medium text-gray-600">
-                    {label}
+                    {item.label}
                   </span>
+
                   <span className="text-lg font-bold text-[#651d32]">
-                    {value}
+                    {item.value}
                   </span>
                 </div>
               ))}
@@ -614,6 +661,7 @@ export default function ReportsPage() {
           <h2 className="text-xl font-bold text-[#651d32]">
             Recent Orders Summary
           </h2>
+
           <p className="mt-1 text-sm text-gray-500">
             Latest 10 orders
           </p>
@@ -635,6 +683,7 @@ export default function ReportsPage() {
                     </th>
                   </tr>
                 </thead>
+
                 <tbody>
                   {orders.slice(0, 10).map((order, index) => (
                     <tr
@@ -644,12 +693,18 @@ export default function ReportsPage() {
                       <td className="px-4 py-4 font-semibold text-[#651d32]">
                         {order.order_id || "—"}
                       </td>
+
                       <td className="px-4 py-4 text-gray-700">
                         {order.created_at &&
-                        !Number.isNaN(new Date(order.created_at).getTime())
-                          ? new Date(order.created_at).toLocaleDateString()
+                        !Number.isNaN(
+                          new Date(order.created_at).getTime()
+                        )
+                          ? new Date(
+                              order.created_at
+                            ).toLocaleDateString()
                           : "Date unavailable"}
                       </td>
+
                       <td className="px-4 py-4">
                         <span
                           className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
@@ -663,6 +718,7 @@ export default function ReportsPage() {
                           {order.status || "Unknown"}
                         </span>
                       </td>
+
                       <td className="px-4 py-4 text-right font-semibold text-[#651d32]">
                         {money(Number(order.total || 0))}
                       </td>
@@ -675,7 +731,8 @@ export default function ReportsPage() {
         </section>
 
         <footer className="mt-8 text-center text-xs text-gray-400">
-          © 2026 Cat’s World Admin • Reports & Analytics • Access: {role.replace("_", " ")}
+          © 2026 Cat’s World Admin • Reports & Analytics • Access:{" "}
+          {role.replace("_", " ")}
         </footer>
       </div>
     </main>
