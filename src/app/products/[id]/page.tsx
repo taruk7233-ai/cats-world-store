@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 
@@ -16,47 +16,38 @@ const products = [
     name: "Luxury Cat Collar",
     category: "Collars",
     price: 35,
-    image:
-      "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=1000",
-    description:
-      "Give your beloved cat a stylish look with our Luxury Cat Collar. A beautiful accessory for everyday comfort and style.",
+    image: "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=1000",
+    description: "Give your beloved cat a stylish look with our Luxury Cat Collar. A beautiful accessory for everyday comfort and style.",
   },
   {
     id: 2,
     name: "Cute Cat Toy",
     category: "Toys",
     price: 25,
-    image:
-      "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=1000",
-    description:
-      "Keep your furry friend entertained with our Cute Cat Toy. Perfect for playful moments and daily fun.",
+    image: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=1000",
+    description: "Keep your furry friend entertained with our Cute Cat Toy. Perfect for playful moments and daily fun.",
   },
   {
     id: 3,
     name: "Premium Cat Bed",
     category: "Accessories",
     price: 89,
-    image:
-      "https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=1000",
-    description:
-      "Create a cozy resting space for your cat with our Premium Cat Bed. Designed to bring comfort to your cat's daily routine.",
+    image: "https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=1000",
+    description: "Create a cozy resting space for your cat with our Premium Cat Bed. Designed to bring comfort to your cat's daily routine.",
   },
   {
     id: 4,
     name: "Royal Cat Collection",
     category: "Clothing",
     price: 55,
-    image:
-      "https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=1000",
-    description:
-      "Discover the Royal Cat Collection and add an extra touch of elegance to your cat's wardrobe.",
+    image: "https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=1000",
+    description: "Discover the Royal Cat Collection and add an extra touch of elegance to your cat's wardrobe.",
   },
 ];
 
-export default function ProductDetails() {
+function ProductDetailsContent() {
   const params = useParams();
   const id = Number(params.id);
-
   const product = products.find((item) => item.id === id);
 
   const [quantity, setQuantity] = useState(1);
@@ -175,7 +166,6 @@ export default function ProductDetails() {
 
       <header className="sticky top-0 z-40 bg-[#fffaf4]/95 backdrop-blur border-b border-[#eadbd2]">
         <div className="max-w-7xl mx-auto px-4 py-4 flex justify-between items-center">
-
           <a href="/" className="flex items-center gap-3">
             {logoUrl && (
               <img
@@ -184,7 +174,6 @@ export default function ProductDetails() {
                 className="w-12 h-12 object-contain"
               />
             )}
-
             <div>
               <span className="text-xl sm:text-2xl font-serif font-bold text-[#641e32]">
                 {storeName}
@@ -196,31 +185,22 @@ export default function ProductDetails() {
             </div>
           </a>
 
-          <a
-            href="/cart"
-            className="relative text-2xl"
-            aria-label="Shopping Cart"
-          >
+          <a href="/cart" className="relative text-2xl" aria-label="Shopping Cart">
             🛍️
             <span className="absolute -top-2 -right-3 bg-[#641e32] text-white rounded-full text-[10px] w-5 h-5 flex items-center justify-center">
               {cartCount}
             </span>
           </a>
-
         </div>
       </header>
 
       <div className="max-w-7xl mx-auto px-5 pt-7">
-        <a
-          href="/"
-          className="text-sm text-[#987c70] hover:text-[#641e32]"
-        >
+        <a href="/" className="text-sm text-[#987c70] hover:text-[#641e32]">
           ← Back to Shop
         </a>
       </div>
 
       <section className="max-w-7xl mx-auto px-5 py-10 md:py-16 grid md:grid-cols-2 gap-10 md:gap-16 items-start">
-
         <div className="bg-[#f4eae1] overflow-hidden">
           <img
             src={product.image}
@@ -230,7 +210,6 @@ export default function ProductDetails() {
         </div>
 
         <div className="md:py-8">
-
           <p className="text-xs tracking-[4px] text-[#a77b45] font-semibold">
             {product.category.toUpperCase()}
           </p>
@@ -247,35 +226,25 @@ export default function ProductDetails() {
             <h2 className="font-serif text-xl text-[#641e32]">
               Product Description
             </h2>
-
             <p className="text-[#806e67] leading-8 mt-3 text-sm">
               {product.description}
             </p>
           </div>
 
           <div className="mt-7">
-            <p className="text-sm font-semibold mb-3">
-              Quantity
-            </p>
-
+            <p className="text-sm font-semibold mb-3">Quantity</p>
             <div className="flex items-center border border-[#eadbd2] w-fit">
               <button
-                onClick={() =>
-                  setQuantity((old) => Math.max(1, old - 1))
-                }
+                onClick={() => setQuantity((old) => Math.max(1, old - 1))}
                 className="px-5 py-3 hover:bg-[#f4eae1]"
               >
                 −
               </button>
-
               <span className="px-5 py-3 min-w-14 text-center">
                 {quantity}
               </span>
-
               <button
-                onClick={() =>
-                  setQuantity((old) => Math.min(99, old + 1))
-                }
+                onClick={() => setQuantity((old) => Math.min(99, old + 1))}
                 className="px-5 py-3 hover:bg-[#f4eae1]"
               >
                 +
@@ -291,7 +260,6 @@ export default function ProductDetails() {
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-7">
-
             <button
               onClick={() => saveCart(false)}
               className="bg-[#641e32] text-white py-4 text-sm tracking-widest hover:bg-[#842b45] transition"
@@ -305,7 +273,6 @@ export default function ProductDetails() {
             >
               BUY NOW →
             </button>
-
           </div>
 
           <div className="bg-[#f4eae1] p-5 mt-8 text-sm text-[#806e67] leading-7">
@@ -313,17 +280,12 @@ export default function ProductDetails() {
             <p>✦ Secure Order Placement</p>
             <p>✦ Cash on Delivery Available</p>
           </div>
-
         </div>
       </section>
 
       <footer className="bg-[#29171c] text-[#eadbd2] py-9 px-5 text-center">
-        <h2 className="font-serif text-2xl text-white">
-          {storeName}
-        </h2>
-        <p className="text-xs tracking-widest mt-2">
-          PREMIUM PET STORE
-        </p>
+        <h2 className="font-serif text-2xl text-white">{storeName}</h2>
+        <p className="text-xs tracking-widest mt-2">PREMIUM PET STORE</p>
         <p className="text-xs mt-6">
           © 2026 Cat’s World. All rights reserved.
         </p>
@@ -334,7 +296,20 @@ export default function ProductDetails() {
           {toast}
         </div>
       )}
-
     </main>
+  );
+}
+
+export default function ProductDetails() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-[#fffaf4] flex items-center justify-center text-[#641e32]">
+          Loading product...
+        </main>
+      }
+    >
+      <ProductDetailsContent />
+    </Suspense>
   );
 }
