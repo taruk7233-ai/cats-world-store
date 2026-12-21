@@ -2,12 +2,18 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { createClient } from "@supabase/supabase-js";
 
 declare global {
   interface Window {
     dataLayer: Record<string, unknown>[];
   }
 }
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 const products = [
   {
@@ -65,6 +71,32 @@ export default function Home() {
   const [addedProduct, setAddedProduct] = useState<number | null>(null);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
+
+  const [logoUrl, setLogoUrl] = useState("");
+  const [storeName, setStoreName] = useState("Cat’s World");
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  // Load Store Logo and Name from Supabase
+  useEffect(() => {
+    async function loadStoreIdentity() {
+      const { data, error } = await supabase
+        .from("store_settings")
+        .select("logo_url, store_name")
+        .eq("id", 1)
+        .single();
+
+      if (error) {
+        console.error("Could not load store identity:", error.message);
+        return;
+      }
+
+      setLogoUrl(data?.logo_url || "");
+      setStoreName(data?.store_name || "Cat’s World");
+      setLogoFailed(false);
+    }
+
+    void loadStoreIdentity();
+  }, []);
 
   // Load saved cart
   useEffect(() => {
@@ -185,16 +217,36 @@ export default function Home() {
 
       {/* Header */}
       <header className="sticky top-0 z-40 bg-[#fffaf4]/95 backdrop-blur border-b border-[#eadbd2]">
-        <div className="max-w-7xl mx-auto px-5 py-4 flex justify-between items-center">
+        <div className="max-w-7xl mx-auto px-4 sm:px-5 py-3 sm:py-4 flex justify-between items-center gap-3">
 
-          <a href="/" className="text-2xl font-serif font-bold text-[#641e32]">
-            Cat’s World<span className="text-[#c69b59">.</span>
-            <p className="text-[9px] tracking-[4px] text-[#987c70] text-center">
-              PREMIUM PET STORE
-            </p>
+          {/* Dynamic Store Logo */}
+          <a
+            href="/"
+            className="flex items-center gap-3 min-w-0"
+            aria-label="Cat's World Home"
+          >
+            {logoUrl && !logoFailed ? (
+              <img
+                src={logoUrl}
+                alt={`${storeName} Logo`}
+                onError={() => setLogoFailed(true)}
+                className="w-12 h-12 sm:w-16 sm:h-16 object-contain shrink-0"
+              />
+            ) : null}
+
+            <div className="min-w-0">
+              <span className="text-xl sm:text-2xl font-serif font-bold text-[#641e32]">
+                {storeName}
+                <span className="text-[#c69b59]">.</span>
+              </span>
+
+              <p className="text-[8px] sm:text-[9px] tracking-[3px] text-[#987c70]">
+                PREMIUM PET STORE
+              </p>
+            </div>
           </a>
 
-          <nav className="hidden md:flex gap-8 text-sm">
+          <nav className="hidden md:flex gap-8 text-sm shrink-0">
             <a href="/">Home</a>
             <a href="#shop">Shop</a>
             <a href="#categories">Categories</a>
@@ -204,7 +256,7 @@ export default function Home() {
           {/* Cart Page Link */}
           <a
             href="/cart"
-            className="relative text-2xl"
+            className="relative text-2xl shrink-0"
             aria-label="Open shopping cart"
           >
             🛍️
@@ -401,7 +453,7 @@ export default function Home() {
       <footer className="bg-[#29171c] text-[#eadbd2] py-9 px-5 text-center">
 
         <h2 className="font-serif text-2xl text-white">
-          Cat’s World
+          {storeName}
         </h2>
 
         <p className="text-xs tracking-widest mt-2">
