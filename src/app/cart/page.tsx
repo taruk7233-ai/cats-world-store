@@ -1,8 +1,14 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+
+declare global {
+  interface Window {
+    dataLayer: Record<string, unknown>[];
+  }
+}
 
 const products = [
   {
@@ -38,6 +44,7 @@ const products = [
 export default function CartPage() {
   const [cart, setCart] = useState<Record<number, number>>({});
   const [loaded, setLoaded] = useState(false);
+  const tracked = useRef(false);
 
   useEffect(() => {
     try {
@@ -72,6 +79,43 @@ export default function CartPage() {
     if (loaded) {
       localStorage.setItem("cats-world-cart", JSON.stringify(cart));
     }
+  }, [cart, loaded]);
+
+  // Google Analytics: View Cart Tracking
+  useEffect(() => {
+    if (!loaded || tracked.current) return;
+
+    const cartItems = products
+      .filter((product) => cart[product.id] > 0)
+      .map((product) => ({
+        item_id: String(product.id),
+        item_name: product.name,
+        item_category: product.category,
+        price: product.price,
+        quantity: cart[product.id],
+      }));
+
+    if (cartItems.length === 0) return;
+
+    const value = cartItems.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0
+    );
+
+    window.dataLayer = window.dataLayer || [];
+
+    window.dataLayer.push({ ecommerce: null });
+
+    window.dataLayer.push({
+      event: "view_cart",
+      ecommerce: {
+        currency: "SAR",
+        value,
+        items: cartItems,
+      },
+    });
+
+    tracked.current = true;
   }, [cart, loaded]);
 
   const changeQuantity = (id: number, amount: number) => {
@@ -113,12 +157,10 @@ export default function CartPage() {
   return (
     <main className="min-h-screen bg-[#fffaf4] text-[#30221f] overflow-x-hidden">
 
-      {/* Top Bar */}
       <div className="bg-[#641e32] text-white text-center py-2 px-2 text-[10px] sm:text-xs tracking-[2px]">
         CAT’S WORLD • PREMIUM PET STORE
       </div>
 
-      {/* Header */}
       <header className="border-b border-[#eadbd2] px-4 sm:px-6 py-4">
         <div className="max-w-6xl mx-auto flex justify-between items-center gap-3">
           <Link
@@ -137,7 +179,6 @@ export default function CartPage() {
         </div>
       </header>
 
-      {/* Cart Section */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
 
         <p className="text-[10px] sm:text-xs tracking-[3px] text-[#a77b45]">
@@ -156,7 +197,6 @@ export default function CartPage() {
           )}
         </div>
 
-        {/* Empty Cart */}
         {totalItems === 0 ? (
           <div className="bg-white border border-[#eadbd2] rounded-sm text-center py-16 sm:py-20 px-5">
             <p className="text-5xl sm:text-6xl">🛍️</p>
@@ -180,7 +220,6 @@ export default function CartPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 items-start">
 
-            {/* Products */}
             <div className="lg:col-span-2 bg-white border border-[#eadbd2] p-4 sm:p-6 md:p-7">
 
               <div className="flex justify-between items-center border-b border-[#eadbd2] pb-4 mb-5">
@@ -204,7 +243,6 @@ export default function CartPage() {
                       className="border-b border-[#eadbd2] pb-5 last:border-0 last:pb-0"
                     >
 
-                      {/* Product Information */}
                       <div className="flex gap-3 sm:gap-5 items-start">
 
                         <img
@@ -227,7 +265,6 @@ export default function CartPage() {
                             {product.price.toFixed(2)} SAR
                           </p>
 
-                          {/* Quantity Controls */}
                           <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-4">
 
                             <div className="flex items-center border border-[#d8c5b9]">
@@ -279,7 +316,6 @@ export default function CartPage() {
 
                       </div>
 
-                      {/* Product Total */}
                       <div className="flex justify-between items-center mt-4 bg-[#fffaf4] px-3 py-3">
                         <span className="text-xs text-[#987c70]">
                           Item Total
@@ -297,7 +333,6 @@ export default function CartPage() {
               </div>
             </div>
 
-            {/* Order Summary */}
             <aside className="bg-white border border-[#eadbd2] p-5 sm:p-6 lg:sticky lg:top-5">
 
               <h2 className="font-serif text-xl sm:text-2xl text-[#641e32] border-b border-[#eadbd2] pb-4">
@@ -354,7 +389,6 @@ export default function CartPage() {
 
       </section>
 
-      {/* Footer */}
       <footer className="bg-[#29171c] text-[#eadbd2] text-center py-8 mt-10 sm:mt-16 px-4">
 
         <p className="font-serif text-xl text-white">
@@ -369,4 +403,4 @@ export default function CartPage() {
 
     </main>
   );
-                      }
+}
