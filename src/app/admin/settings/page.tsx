@@ -16,6 +16,7 @@ type Settings = {
   id: number;
   store_name: string;
   logo_url: string;
+  favicon_url: string;
   contact_email: string;
   contact_phone: string;
   whatsapp_number: string;
@@ -28,6 +29,7 @@ const initialSettings: Settings = {
   id: 1,
   store_name: "Cat's World",
   logo_url: "",
+  favicon_url: "",
   contact_email: "",
   contact_phone: "",
   whatsapp_number: "",
@@ -44,7 +46,7 @@ const inputClass =
 
 const labelClass = "text-sm font-semibold text-[#482d34]";
 
-function getLogoStoragePath(url: string): string | null {
+function getStoragePath(url: string): string | null {
   const marker = `/storage/v1/object/public/${BUCKET}/`;
 
   if (!url.includes(marker)) return null;
@@ -62,11 +64,13 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadingFavicon, setUploadingFavicon] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const faviconInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void loadSettings();
@@ -140,17 +144,17 @@ export default function SettingsPage() {
     }));
   }
 
-  async function removeUploadedLogo(url: string) {
-    const path = getLogoStoragePath(url);
+  async function removeStorageFile(url: string, folder: string) {
+    const path = getStoragePath(url);
 
-    if (!path || !path.startsWith("store-logo/")) return;
+    if (!path || !path.startsWith(`${folder}/`)) return;
 
     const { error: removeError } = await supabase.storage
       .from(BUCKET)
       .remove([path]);
 
     if (removeError) {
-      console.error("Logo cleanup failed:", removeError.message);
+      console.error("Storage cleanup failed:", removeError.message);
     }
   }
 
@@ -218,6 +222,78 @@ export default function SettingsPage() {
     }
   }
 
+  async function uploadFavicon(file?: File) {
+    if (!file) return;
+
+    setError("");
+    setMessage("");
+
+    const allowedTypes = [
+      "image/png",
+      "image/x-icon",
+      "image/vnd.microsoft.icon",
+      "image/jpeg",
+      "image/webp",
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      setError("Please select a PNG, ICO, JPG or WebP favicon image.");
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Favicon image must be smaller than 5 MB.");
+      return;
+    }
+
+    setUploadingFavicon(true);
+
+    try {
+      const allowed = await checkPermission();
+
+      if (!allowed) {
+        throw new Error("You are not allowed to upload a favicon.");
+      }
+
+      const extension = file.name.split(".").pop()?.toLowerCase() || "png";
+
+      if (!["png", "ico", "jpg", "jpeg", "webp"].includes(extension)) {
+        throw new Error("Invalid favicon file extension.");
+      }
+
+      const filePath = `store-favicon/${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${extension}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(BUCKET)
+        .upload(filePath, file, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: file.type,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage
+        .from(BUCKET)
+        .getPublicUrl(filePath);
+
+      updateField("favicon_url", data.publicUrl);
+      setMessage("Favicon uploaded. Click Save Changes to apply it.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Favicon upload failed."
+      );
+    } finally {
+      setUploadingFavicon(false);
+
+      if (faviconInputRef.current) {
+        faviconInputRef.current.value = "";
+      }
+    }
+  }
+
   async function saveSettings() {
     setError("");
     setMessage("");
@@ -260,28 +336,10 @@ export default function SettingsPage() {
         throw new Error("You are not allowed to update Store Settings.");
       }
 
-      const { error: saveError } = await supabase
-        .from("store_settings")
-        .update({
-          store_name: storeName,
-          logo_url: settings.logo_url,
-          contact_email: email,
-          contact_phone: settings.contact_phone.trim(),
-          whatsapp_number: settings.whatsapp_number.trim(),
-          delivery_fee: Number(settings.delivery_fee),
-          free_delivery_threshold: Number(
-            settings.free_delivery_threshold
-          ),
-          is_store_open: settings.is_store_open,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", 1);
-
-      if (saveError) throw saveError;
-
-      const saved = {
-        ...settings,
+      const savedValues = {
         store_name: storeName,
+        logo_url: settings.logo_url,
+        favicon_url: settings.favicon_url,
         contact_email: email,
         contact_phone: settings.contact_phone.trim(),
         whatsapp_number: settings.whatsapp_number.trim(),
@@ -289,13 +347,34 @@ export default function SettingsPage() {
         free_delivery_threshold: Number(
           settings.free_delivery_threshold
         ),
+        is_store_open: settings.is_store_open,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { error: saveError } = await supabase
+        .from("store_settings")
+        .update(savedValues)
+        .eq("id", 1);
+
+      if (saveError) throw saveError;
+
+      const saved = {
+        ...settings,
+        ...savedValues,
       };
 
       setSettings(saved);
       setOriginal(saved);
 
       if (original.logo_url && original.logo_url !== saved.logo_url) {
-        await removeUploadedLogo(original.logo_url);
+        await removeStorageFile(original.logo_url, "store-logo");
+      }
+
+      if (
+        original.favicon_url &&
+        original.favicon_url !== saved.favicon_url
+      ) {
+        await removeStorageFile(original.favicon_url, "store-favicon");
       }
 
       setMessage("Settings saved successfully.");
@@ -309,17 +388,23 @@ export default function SettingsPage() {
   }
 
   async function cancelChanges() {
-    if (saving || uploading) return;
+    if (saving || uploading || uploadingFavicon) return;
 
     const currentLogo = settings.logo_url;
     const originalLogo = original.logo_url;
+    const currentFavicon = settings.favicon_url;
+    const originalFavicon = original.favicon_url;
 
     setSettings({ ...original });
     setError("");
     setMessage("Changes have been cancelled.");
 
     if (currentLogo && currentLogo !== originalLogo) {
-      await removeUploadedLogo(currentLogo);
+      await removeStorageFile(currentLogo, "store-logo");
+    }
+
+    if (currentFavicon && currentFavicon !== originalFavicon) {
+      await removeStorageFile(currentFavicon, "store-favicon");
     }
   }
 
@@ -381,7 +466,7 @@ export default function SettingsPage() {
                 Store Identity
               </h2>
               <p className="mt-1 text-sm text-[#907b7e]">
-                Customize your brand name and store logo.
+                Customize your brand name, store logo and browser favicon.
               </p>
             </div>
 
@@ -425,7 +510,7 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     className={buttonClass}
-                    disabled={uploading || saving}
+                    disabled={uploading || uploadingFavicon || saving}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     {uploading ? "Uploading..." : "Upload Logo"}
@@ -434,7 +519,9 @@ export default function SettingsPage() {
                   <button
                     type="button"
                     className={buttonClass}
-                    disabled={uploading || saving || !settings.logo_url}
+                    disabled={
+                      uploading || uploadingFavicon || saving || !settings.logo_url
+                    }
                     onClick={() => updateField("logo_url", "")}
                   >
                     Remove Logo
@@ -444,6 +531,65 @@ export default function SettingsPage() {
 
               <p className="mt-2 text-xs text-[#9a8587]">
                 Image formats supported. Maximum size: 5 MB.
+              </p>
+            </div>
+
+            <div className="mt-8 border-t border-[#eadbd5] pt-7">
+              <label className={labelClass}>Website Favicon</label>
+
+              <p className="mt-1 text-sm text-[#907b7e]">
+                This small icon appears in the browser tab beside your website name.
+              </p>
+
+              <div className="mt-4 flex flex-col items-center gap-5 rounded-2xl border border-dashed border-[#d9c2bd] bg-[#fcf9f6] p-6 sm:flex-row">
+                <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#eadbd5] bg-white">
+                  {settings.favicon_url ? (
+                    <img
+                      src={settings.favicon_url}
+                      alt="Website favicon preview"
+                      className="h-16 w-16 object-contain"
+                    />
+                  ) : (
+                    <span className="text-center text-xs text-[#a58b8d]">
+                      Favicon Preview
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <input
+                    ref={faviconInputRef}
+                    type="file"
+                    accept=".png,.ico,.jpg,.jpeg,.webp,image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => uploadFavicon(e.target.files?.[0])}
+                  />
+
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={uploading || uploadingFavicon || saving}
+                    onClick={() => faviconInputRef.current?.click()}
+                  >
+                    {uploadingFavicon ? "Uploading..." : "Upload Favicon"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    disabled={
+                      uploading || uploadingFavicon || saving || !settings.favicon_url
+                    }
+                    onClick={() => updateField("favicon_url", "")}
+                  >
+                    Remove Favicon
+                  </button>
+                </div>
+              </div>
+
+              <p className="mt-2 text-xs text-[#9a8587]">
+                Supported: PNG, ICO, JPG and WebP. Maximum size: 5 MB.
+                A square image is recommended.
               </p>
             </div>
           </section>
@@ -576,7 +722,7 @@ export default function SettingsPage() {
                 type="button"
                 className={buttonClass}
                 onClick={cancelChanges}
-                disabled={saving || uploading}
+                disabled={saving || uploading || uploadingFavicon}
               >
                 Cancel Changes
               </button>
@@ -585,7 +731,7 @@ export default function SettingsPage() {
                 type="button"
                 className={buttonClass}
                 onClick={loadSettings}
-                disabled={saving || uploading}
+                disabled={saving || uploading || uploadingFavicon}
               >
                 Reload Settings
               </button>
@@ -594,7 +740,7 @@ export default function SettingsPage() {
                 type="button"
                 className={buttonClass}
                 onClick={saveSettings}
-                disabled={saving || uploading}
+                disabled={saving || uploading || uploadingFavicon}
               >
                 {saving ? "Saving..." : "Save Changes"}
               </button>
