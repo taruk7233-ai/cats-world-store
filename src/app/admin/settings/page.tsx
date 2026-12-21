@@ -23,6 +23,8 @@ type Settings = {
   delivery_fee: number;
   free_delivery_threshold: number;
   is_store_open: boolean;
+  gtm_id: string;
+  ga4_measurement_id: string;
 };
 
 const initialSettings: Settings = {
@@ -36,6 +38,8 @@ const initialSettings: Settings = {
   delivery_fee: 20,
   free_delivery_threshold: 199,
   is_store_open: true,
+  gtm_id: "",
+  ga4_measurement_id: "",
 };
 
 const buttonClass =
@@ -300,6 +304,8 @@ export default function SettingsPage() {
 
     const storeName = settings.store_name.trim();
     const email = settings.contact_email.trim();
+    const gtmId = settings.gtm_id.trim().toUpperCase();
+    const ga4Id = settings.ga4_measurement_id.trim().toUpperCase();
 
     if (!storeName) {
       setError("Please enter a store name.");
@@ -327,6 +333,16 @@ export default function SettingsPage() {
       return;
     }
 
+    if (gtmId && !/^GTM-[A-Z0-9]+$/.test(gtmId)) {
+      setError("Invalid Google Tag Manager ID. Example: GTM-ABC1234");
+      return;
+    }
+
+    if (ga4Id && !/^G-[A-Z0-9]+$/.test(ga4Id)) {
+      setError("Invalid GA4 Measurement ID. Example: G-ABC1234567");
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -348,6 +364,8 @@ export default function SettingsPage() {
           settings.free_delivery_threshold
         ),
         is_store_open: settings.is_store_open,
+        gtm_id: gtmId,
+        ga4_measurement_id: ga4Id,
         updated_at: new Date().toISOString(),
       };
 
@@ -443,7 +461,7 @@ export default function SettingsPage() {
             Store Settings
           </h1>
           <p className="mt-2 text-sm text-[#806d70]">
-            Manage your store identity, contact information and delivery rules.
+            Manage your store identity, contact information, delivery rules and tracking.
           </p>
         </div>
 
@@ -591,6 +609,65 @@ export default function SettingsPage() {
                 Supported: PNG, ICO, JPG and WebP. Maximum size: 5 MB.
                 A square image is recommended.
               </p>
+            </div>
+          </section>
+
+          <section className="rounded-3xl border border-[#eadbd5] bg-white p-5 shadow-sm sm:p-7">
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-[#741f35]">
+                Google Analytics & Tracking
+              </h2>
+              <p className="mt-1 text-sm text-[#907b7e]">
+                Add your Google tracking IDs to manage website analytics.
+              </p>
+            </div>
+
+            <div className="space-y-5">
+              <div>
+                <label className={labelClass}>
+                  Google Tag Manager ID
+                </label>
+                <input
+                  className={inputClass}
+                  value={settings.gtm_id}
+                  onChange={(e) =>
+                    updateField("gtm_id", e.target.value.toUpperCase())
+                  }
+                  placeholder="GTM-XXXXXXXX"
+                  autoCapitalize="characters"
+                />
+                <p className="mt-2 text-xs text-[#9a8587]">
+                  Example: GTM-ABC1234. Find this ID in your Google Tag Manager container.
+                </p>
+              </div>
+
+              <div>
+                <label className={labelClass}>
+                  GA4 Measurement ID
+                </label>
+                <input
+                  className={inputClass}
+                  value={settings.ga4_measurement_id}
+                  onChange={(e) =>
+                    updateField(
+                      "ga4_measurement_id",
+                      e.target.value.toUpperCase()
+                    )
+                  }
+                  placeholder="G-XXXXXXXXXX"
+                  autoCapitalize="characters"
+                />
+                <p className="mt-2 text-xs text-[#9a8587]">
+                  Example: G-ABC1234567. Find this ID in Google Analytics → Admin → Data Streams.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#eadbd5] bg-[#fcf9f6] p-4 text-sm text-[#806d70]">
+                <strong className="text-[#741f35]">Important:</strong>{" "}
+                Saving these IDs stores them in your store settings. The website
+                tracking integration and Google Tag Manager tag configuration
+                must also be completed before analytics data appears in GA4.
+              </div>
             </div>
           </section>
 
