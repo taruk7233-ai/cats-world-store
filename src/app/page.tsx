@@ -76,7 +76,7 @@ export default function Home() {
   const [storeName, setStoreName] = useState("Cat’s World");
   const [logoFailed, setLogoFailed] = useState(false);
 
-  // Load Store Logo and Name from Supabase
+  // Load Store Logo and Name
   useEffect(() => {
     async function loadStoreIdentity() {
       const { data, error } = await supabase
@@ -160,7 +160,7 @@ export default function Home() {
     });
   }, []);
 
-  // Add product and track event
+  // Add product to cart
   const addToCart = (id: number) => {
     const product = products.find((item) => item.id === id);
 
@@ -196,6 +196,48 @@ export default function Home() {
     }, 1800);
   };
 
+  // Buy Now: Add product and go directly to checkout
+  const buyNow = (id: number) => {
+    if (!cartLoaded) return;
+
+    const product = products.find((item) => item.id === id);
+
+    if (!product) return;
+
+    const updatedCart = {
+      ...cart,
+      [id]: (cart[id] || 0) + 1,
+    };
+
+    try {
+      localStorage.setItem(
+        "cats-world-cart",
+        JSON.stringify(updatedCart)
+      );
+
+      trackEvent("add_to_cart", {
+        currency: "SAR",
+        value: product.price,
+        items: [
+          {
+            item_id: String(product.id),
+            item_name: product.name,
+            item_category: product.category,
+            price: product.price,
+            quantity: 1,
+          },
+        ],
+      });
+
+      setCart(updatedCart);
+
+      window.location.href = "/checkout";
+    } catch (error) {
+      console.error("Could not save cart for checkout:", error);
+      setToast("Could not continue. Please try again.");
+    }
+  };
+
   // Cart count
   const totalItems = Object.values(cart).reduce(
     (sum, quantity) => sum + quantity,
@@ -219,7 +261,6 @@ export default function Home() {
       <header className="sticky top-0 z-40 bg-[#fffaf4]/95 backdrop-blur border-b border-[#eadbd2]">
         <div className="max-w-7xl mx-auto px-4 sm:px-5 py-3 sm:py-4 flex justify-between items-center gap-3">
 
-          {/* Dynamic Store Logo */}
           <a
             href="/"
             className="flex items-center gap-3 min-w-0"
@@ -253,7 +294,6 @@ export default function Home() {
             <a href="#about">About Us</a>
           </nav>
 
-          {/* Cart Page Link */}
           <a
             href="/cart"
             className="relative text-2xl shrink-0"
@@ -402,15 +442,27 @@ export default function Home() {
                   {product.price} SAR
                 </span>
 
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 mt-3">
+
                 <button
                   onClick={() => addToCart(product.id)}
-                  className={`text-xs px-3 py-2 transition ${
+                  className={`w-full text-xs py-3 transition ${
                     addedProduct === product.id
                       ? "bg-green-700 text-white"
                       : "bg-[#641e32] text-white hover:bg-[#842b45]"
                   }`}
                 >
-                  {addedProduct === product.id ? "✓ Added" : "+ Add"}
+                  {addedProduct === product.id ? "✓ Added to Cart" : "+ Add to Cart"}
+                </button>
+
+                <button
+                  onClick={() => buyNow(product.id)}
+                  disabled={!cartLoaded}
+                  className="w-full text-xs py-3 border border-[#641e32] text-[#641e32] hover:bg-[#f4eae1] transition disabled:opacity-50"
+                >
+                  BUY NOW →
                 </button>
 
               </div>
