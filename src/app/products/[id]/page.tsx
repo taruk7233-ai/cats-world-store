@@ -56,6 +56,17 @@ function ProductDetailsContent() {
   const [cartCount, setCartCount] = useState(0);
   const [toast, setToast] = useState("");
 
+  const relatedProducts = product
+    ? [
+        ...products.filter(
+          (item) => item.id !== product.id && item.category === product.category
+        ),
+        ...products.filter(
+          (item) => item.id !== product.id && item.category !== product.category
+        ),
+      ].slice(0, 4)
+    : [];
+
   useEffect(() => {
     async function loadStoreIdentity() {
       const { data } = await supabase
@@ -159,7 +170,6 @@ function ProductDetailsContent() {
 
   return (
     <main className="min-h-screen bg-[#fffaf4] text-[#30221f]">
-
       <div className="bg-[#641e32] text-white text-center py-2 text-xs tracking-widest">
         FREE DELIVERY ON ORDERS OVER 199 SAR
       </div>
@@ -282,6 +292,56 @@ function ProductDetailsContent() {
           </div>
         </div>
       </section>
+
+      {/* Related Products */}
+      {relatedProducts.length > 0 && (
+        <section className="max-w-7xl mx-auto px-5 pb-16">
+          <div className="text-center mb-9">
+            <p className="text-xs tracking-[4px] text-[#a77b45] font-semibold">
+              DISCOVER MORE
+            </p>
+            <h2 className="font-serif text-3xl md:text-4xl text-[#641e32] mt-3">
+              You May Also Like
+            </h2>
+            <p className="text-sm text-[#987c70] mt-3">
+              Explore more products from Cat’s World.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
+            {relatedProducts.map((item) => (
+              <a
+                key={item.id}
+                href={`/products/${item.id}`}
+                className="group bg-white border border-[#eadbd2] hover:shadow-lg transition overflow-hidden"
+              >
+                <div className="overflow-hidden bg-[#f4eae1]">
+                  <img
+                    src={item.image}
+                    alt={item.name}
+                    className="w-full aspect-square object-cover group-hover:scale-105 transition duration-500"
+                  />
+                </div>
+
+                <div className="p-3 md:p-4">
+                  <p className="text-[10px] tracking-widest text-[#a77b45] uppercase">
+                    {item.category}
+                  </p>
+                  <h3 className="font-serif text-sm md:text-lg text-[#641e32] mt-2 group-hover:text-[#a77b45] transition">
+                    {item.name}
+                  </h3>
+                  <p className="text-sm font-semibold text-[#641e32] mt-2">
+                    {item.price} SAR
+                  </p>
+                  <p className="text-xs text-[#987c70] mt-3">
+                    VIEW PRODUCT →
+                  </p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       <footer className="bg-[#29171c] text-[#eadbd2] py-9 px-5 text-center">
         <h2 className="font-serif text-2xl text-white">{storeName}</h2>
