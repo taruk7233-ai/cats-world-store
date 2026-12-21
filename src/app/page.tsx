@@ -3,6 +3,12 @@
 
 import { useState, useEffect } from "react";
 
+declare global {
+  interface Window {
+    dataLayer: Record<string, unknown>[];
+  }
+}
+
 const products = [
   {
     id: 1,
@@ -33,6 +39,25 @@ const products = [
     image: "https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=600",
   },
 ];
+
+function trackEvent(
+  eventName: string,
+  eventData: Record<string, unknown>
+) {
+  if (typeof window === "undefined") return;
+
+  window.dataLayer = window.dataLayer || [];
+
+  window.dataLayer.push({
+    event: eventName,
+    ecommerce: null,
+  });
+
+  window.dataLayer.push({
+    event: eventName,
+    ecommerce: eventData,
+  });
+}
 
 export default function Home() {
   const [cart, setCart] = useState<Record<number, number>>({});
@@ -89,8 +114,40 @@ export default function Home() {
     }
   }, [cart, cartLoaded]);
 
-  // Add product
+  // Track product list view
+  useEffect(() => {
+    trackEvent("view_item_list", {
+      item_list_name: "Best Sellers",
+      items: products.map((product) => ({
+        item_id: String(product.id),
+        item_name: product.name,
+        item_category: product.category,
+        price: product.price,
+        quantity: 1,
+      })),
+    });
+  }, []);
+
+  // Add product and track event
   const addToCart = (id: number) => {
+    const product = products.find((item) => item.id === id);
+
+    if (!product) return;
+
+    trackEvent("add_to_cart", {
+      currency: "SAR",
+      value: product.price,
+      items: [
+        {
+          item_id: String(product.id),
+          item_name: product.name,
+          item_category: product.category,
+          price: product.price,
+          quantity: 1,
+        },
+      ],
+    });
+
     setCart((old) => ({
       ...old,
       [id]: (old[id] || 0) + 1,
@@ -131,7 +188,7 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-5 py-4 flex justify-between items-center">
 
           <a href="/" className="text-2xl font-serif font-bold text-[#641e32]">
-            Cat’s World<span className="text-[#c69b59]">.</span>
+            Cat’s World<span className="text-[#c69b59">.</span>
             <p className="text-[9px] tracking-[4px] text-[#987c70] text-center">
               PREMIUM PET STORE
             </p>
@@ -366,4 +423,4 @@ export default function Home() {
 
     </main>
   );
-      }
+}
