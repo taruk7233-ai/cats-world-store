@@ -58,10 +58,9 @@ function parseItems(value: any): any[] {
   }
 
   if (Array.isArray(parsed)) return parsed;
-
-  if (parsed && Array.isArray(parsed.items)) return parsed.items;
-  if (parsed && Array.isArray(parsed.products)) return parsed.products;
-  if (parsed && Array.isArray(parsed.cartItems)) return parsed.cartItems;
+  if (Array.isArray(parsed?.items)) return parsed.items;
+  if (Array.isArray(parsed?.products)) return parsed.products;
+  if (Array.isArray(parsed?.cartItems)) return parsed.cartItems;
 
   return [];
 }
@@ -108,7 +107,7 @@ export default function ReportsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [role, setRole] = useState("");
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -181,6 +180,26 @@ export default function ReportsPage() {
   }, [loadReports]);
 
   const stats = useMemo(() => {
+    if (!currentDate) {
+      return {
+        revenue: 0,
+        pending: 0,
+        delivered: 0,
+        cancelled: 0,
+        processing: 0,
+        validCount: 0,
+        totalOrders: 0,
+        monthly: [],
+        statusBreakdown: [],
+        bestProducts: [],
+        todaySales: 0,
+        weekSales: 0,
+        monthSales: 0,
+        todayCount: 0,
+        monthCount: 0,
+      };
+    }
+
     const validOrders = orders.filter(
       (order) => !isCancelled(order.status)
     );
@@ -190,18 +209,13 @@ export default function ReportsPage() {
       0
     );
 
-    const pending = orders.filter((order) =>
-      isPending(order.status)
-    ).length;
-
+    const pending = orders.filter(isPending).length;
     const delivered = orders.filter((order) =>
       isDelivered(order.status)
     ).length;
-
     const cancelled = orders.filter((order) =>
       isCancelled(order.status)
     ).length;
-
     const processing = orders.filter(
       (order) => statusName(order.status) === "processing"
     ).length;
@@ -253,14 +267,18 @@ export default function ReportsPage() {
       parseItems(order.items).forEach((item) => {
         const name = itemName(item);
         const quantity = itemQuantity(item);
-        const revenue = itemRevenue(item);
+        const itemTotal = itemRevenue(item);
 
         if (!productMap[name]) {
-          productMap[name] = { name, quantity: 0, revenue: 0 };
+          productMap[name] = {
+            name,
+            quantity: 0,
+            revenue: 0,
+          };
         }
 
         productMap[name].quantity += quantity;
-        productMap[name].revenue += revenue;
+        productMap[name].revenue += itemTotal;
       });
     });
 
@@ -268,21 +286,19 @@ export default function ReportsPage() {
       .sort((a, b) => b.quantity - a.quantity)
       .slice(0, 5);
 
-    const now = currentDate;
-
     const todayOrders = validOrders.filter((order) => {
       const date = new Date(order.created_at);
 
       return (
         !Number.isNaN(date.getTime()) &&
-        date.getFullYear() === now.getFullYear() &&
-        date.getMonth() === now.getMonth() &&
-        date.getDate() === now.getDate()
+        date.getFullYear() === currentDate.getFullYear() &&
+        date.getMonth() === currentDate.getMonth() &&
+        date.getDate() === currentDate.getDate()
       );
     });
 
-    const weekStart = new Date(now);
-    weekStart.setDate(now.getDate() - now.getDay());
+    const weekStart = new Date(currentDate);
+    weekStart.setDate(currentDate.getDate() - currentDate.getDay());
     weekStart.setHours(0, 0, 0, 0);
 
     const weekOrders = validOrders.filter((order) => {
@@ -295,8 +311,8 @@ export default function ReportsPage() {
 
       return (
         !Number.isNaN(date.getTime()) &&
-        date.getFullYear() === now.getFullYear() &&
-        date.getMonth() === now.getMonth()
+        date.getFullYear() === currentDate.getFullYear() &&
+        date.getMonth() === currentDate.getMonth()
       );
     });
 
@@ -383,7 +399,6 @@ export default function ReportsPage() {
             <span className="rounded-full bg-white px-4 py-2 text-sm font-semibold capitalize text-[#651d32] shadow-sm">
               {role.replace("_", " ")}
             </span>
-
             <button
               onClick={() => {
                 setRefreshing(true);
