@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 
@@ -22,6 +22,40 @@ type CartItem = {
   quantity: number;
 };
 
+declare global {
+  interface Window {
+    dataLayer: Record<string, unknown>[];
+  }
+}
+
+function trackEvent(
+  eventName: string,
+  eventData: Record<string, unknown>
+) {
+  if (typeof window === "undefined") return;
+
+  window.dataLayer = window.dataLayer || [];
+
+  window.dataLayer.push({
+    ecommerce: null,
+  });
+
+  window.dataLayer.push({
+    event: eventName,
+    ecommerce: eventData,
+  });
+}
+
+function getTrackingItems(cart: CartItem[]) {
+  return cart.map((item) => ({
+    item_id: String(item.id),
+    item_name: item.name,
+    item_category: item.category,
+    price: item.price,
+    quantity: item.quantity,
+  }));
+}
+
 export default function CheckoutPage() {
   const router = useRouter();
 
@@ -37,6 +71,9 @@ export default function CheckoutPage() {
   const [address, setAddress] = useState("");
   const [payment, setPayment] = useState("COD");
 
+  const checkoutTracked = useRef(false);
+
+  // Load saved cart
   useEffect(() => {
     try {
       const saved = localStorage.getItem(CART_KEY);
@@ -48,10 +85,34 @@ export default function CheckoutPage() {
           ? parsed
           : Object.entries(parsed).map(([id, quantity]) => {
               const product = [
-                { id: 1, name: "Luxury Cat Collar", category: "Collars", price: 35, image: "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=600" },
-                { id: 2, name: "Cute Cat Toy", category: "Toys", price: 25, image: "https://images.unsplash.com/photo-1545249390-6bdfa286032f?w=600" },
-                { id: 3, name: "Premium Cat Bed", category: "Beds", price: 89, image: "https://images.unsplash.com/photo-1511044568932-338cba0ad803?w=600" },
-                { id: 4, name: "Royal Cat Collection", category: "Accessories", price: 55, image: "https://images.unsplash.com/photo-1495360010541-f48722b34f7d?w=600" },
+                {
+                  id: 1,
+                  name: "Luxury Cat Collar",
+                  category: "Collars",
+                  price: 35,
+                  image: "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=600",
+                },
+                {
+                  id: 2,
+                  name: "Cute Cat Toy",
+                  category: "Toys",
+                  price: 25,
+                  image: "https://images.unsplash.com/photo-1545249390-6bdfa286032f?w=600",
+                },
+                {
+                  id: 3,
+                  name: "Premium Cat Bed",
+                  category: "Beds",
+                  price: 89,
+                  image: "https://images.unsplash.com/photo-1511044568932-338cba0ad803?w=600",
+                },
+                {
+                  id: 4,
+                  name: "Royal Cat Collection",
+                  category: "Accessories",
+                  price: 55,
+                  image: "https://images.unsplash.com/photo-1495360010541-f48722b34f7d?w=600",
+                },
               ].find((p) => p.id === Number(id));
 
               return product
@@ -83,6 +144,19 @@ export default function CheckoutPage() {
     0
   );
 
+  // Track checkout start once when cart is ready
+  useEffect(() => {
+    if (!loaded || !cart.length || checkoutTracked.current) return;
+
+    checkoutTracked.current = true;
+
+    trackEvent("begin_checkout", {
+      currency: "SAR",
+      value: subtotal,
+      items: getTrackingItems(cart),
+    });
+  }, [loaded, cart, subtotal]);
+
   const update = (
     setter: (value: string) => void,
     value: string
@@ -92,8 +166,12 @@ export default function CheckoutPage() {
     e.preventDefault();
     setError("");
 
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL ||
-        !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    if (loading) return;
+
+    if (
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    ) {
       setError("Supabase environment variables are missing.");
       return;
     }
@@ -103,20 +181,29 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (!/^(05\d{8}|5\d{8}|\+9665\d{8}|009665\d{8})$/.test(
-      phone.replace(/[\s-]/g, "")
-    )) {
+    if (
+      !/^(05\d{8}|5\d{8}|\+9665\d{8}|009665\d{8})$/.test(
+        phone.replace(/[\s-]/g, "")
+      )
+    ) {
       setError("Enter a valid Saudi mobile number.");
       return;
     }
 
-    if (!name.trim() || !city.trim() || !district.trim() || !address.trim()) {
+    if (
+      !name.trim() ||
+      !city.trim() ||
+      !district.trim() ||
+      !address.trim()
+    ) {
       setError("Please complete all delivery information.");
       return;
     }
 
     if (payment !== "COD") {
-      setError("Online payment is coming soon. Please select Cash on Delivery.");
+      setError(
+        "Online payment is coming soon. Please select Cash on Delivery."
+      );
       return;
     }
 
@@ -154,6 +241,17 @@ export default function CheckoutPage() {
         );
       }
 
+      // Track successful purchase only after database confirms the order
+      trackEvent("purchase", {
+        transaction_id: orderId,
+        currency: "SAR",
+        value: subtotal,
+        tax: 0,
+        shipping: 0,
+        payment_type: "Cash on Delivery",
+        items: getTrackingItems(cart),
+      });
+
       localStorage.setItem(
         ORDER_KEY,
         JSON.stringify({
@@ -175,6 +273,7 @@ export default function CheckoutPage() {
       );
     } catch (err) {
       console.error(err);
+
       setError(
         err instanceof Error ? err.message : "Order failed."
       );
@@ -207,7 +306,10 @@ export default function CheckoutPage() {
 
         {!cart.length ? (
           <div className="bg-white p-8 rounded-2xl text-center">
-            <h3 className="text-xl font-bold">Your Cart Is Empty</h3>
+            <h3 className="text-xl font-bold">
+              Your Cart Is Empty
+            </h3>
+
             <button
               onClick={() => router.push("/")}
               className="mt-5 bg-[#711b36] text-white px-6 py-3 rounded-xl"
@@ -282,17 +384,21 @@ export default function CheckoutPage() {
                     checked={payment === "COD"}
                     onChange={() => setPayment("COD")}
                   />
+
                   <span className="font-semibold">
                     Cash on Delivery
                   </span>
+
                   <span>💵</span>
                 </label>
 
                 <div className="mt-4 border rounded-xl p-4 opacity-70">
                   <p className="font-bold">Online Payment</p>
+
                   <p className="text-sm text-gray-500 mt-1">
                     Mada • Visa • Mastercard
                   </p>
+
                   <span className="inline-block mt-3 bg-gray-100 px-3 py-2 rounded-lg text-xs font-bold">
                     Coming Soon
                   </span>
@@ -313,11 +419,16 @@ export default function CheckoutPage() {
                       alt={item.name}
                       className="w-16 h-16 object-cover rounded-xl"
                     />
+
                     <div className="flex-1">
-                      <p className="font-semibold text-sm">{item.name}</p>
+                      <p className="font-semibold text-sm">
+                        {item.name}
+                      </p>
+
                       <p className="text-xs text-gray-500">
                         Qty: {item.quantity}
                       </p>
+
                       <p className="font-bold text-[#711b36]">
                         {(item.price * item.quantity).toFixed(2)} SAR
                       </p>
@@ -342,6 +453,7 @@ export default function CheckoutPage() {
 
               <div className="flex justify-between font-bold text-xl">
                 <span>Total</span>
+
                 <span className="text-[#711b36]">
                   {subtotal.toFixed(2)} SAR
                 </span>
@@ -375,4 +487,4 @@ export default function CheckoutPage() {
       </footer>
     </main>
   );
-                      }
+}
