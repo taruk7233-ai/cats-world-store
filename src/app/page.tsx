@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 declare global {
@@ -138,7 +138,10 @@ const translations = {
   },
 };
 
-function trackEvent(eventName: string, eventData: Record<string, unknown>) {
+function trackEvent(
+  eventName: string,
+  eventData: Record<string, unknown>
+) {
   if (typeof window === "undefined") return;
 
   window.dataLayer = window.dataLayer || [];
@@ -190,9 +193,31 @@ export default function Home() {
   const [slides, setSlides] = useState<HeroSlide[]>(defaultSlides);
   const [activeSlide, setActiveSlide] = useState(0);
 
+  // Forces browsers to request fresh image URLs
+  const [imageVersion, setImageVersion] = useState(() => Date.now());
+
+  const freshImageUrl = useCallback(
+    (url: string) => {
+      if (!url) return "";
+
+      try {
+        const imageUrl = new URL(url);
+        imageUrl.searchParams.set(
+          "cw_version",
+          String(imageVersion)
+        );
+        return imageUrl.toString();
+      } catch {
+        return url;
+      }
+    },
+    [imageVersion]
+  );
+
   const isArabic = language === "ar";
   const t = translations[language];
-  const currentSlide = slides[activeSlide] || slides[0] || defaultSlides[0];
+  const currentSlide =
+    slides[activeSlide] || slides[0] || defaultSlides[0];
 
   // Load saved language
   useEffect(() => {
@@ -216,14 +241,13 @@ export default function Home() {
     }
   }, [language]);
 
-  // Load the latest Store Settings and Hero Slides from Supabase
+  // Load the latest Store Settings
   useEffect(() => {
     let isMounted = true;
-    let isLoading = false;
+    let requestNumber = 0;
 
     async function loadStoreSettings() {
-      if (isLoading) return;
-      isLoading = true;
+      const thisRequest = ++requestNumber;
 
       try {
         const { data, error } = await supabase
@@ -232,12 +256,18 @@ export default function Home() {
           .eq("id", 1)
           .single();
 
-        if (!isMounted) return;
+        if (!isMounted || thisRequest !== requestNumber) return;
 
         if (error) {
-          console.error("Could not load store settings:", error.message);
+          console.error(
+            "Could not load store settings:",
+            error.message
+          );
           return;
         }
+
+        // Update image version whenever settings are fetched
+        setImageVersion(Date.now());
 
         setLogoUrl(data?.logo_url || "");
         setStoreName(data?.store_name || "Cat’s World");
@@ -248,7 +278,14 @@ export default function Home() {
         if (latestSlides.length > 0) {
           setSlides(latestSlides);
           setActiveSlide(0);
-          console.log("Latest Hero Slides loaded:", latestSlides.length);
+          console.log(
+            "Latest Hero Slides loaded:",
+            latestSlides.length
+          );
+          console.log(
+            "Latest Hero Slide URLs:",
+            latestSlides.map((slide) => slide.image_url)
+          );
         } else {
           setSlides(defaultSlides);
           setActiveSlide(0);
@@ -256,14 +293,12 @@ export default function Home() {
         }
       } catch (error) {
         console.error("Store Settings loading failed:", error);
-      } finally {
-        isLoading = false;
       }
     }
 
     void loadStoreSettings();
 
-    // Reload settings when the customer returns to the page
+    // Refresh settings when customer returns to the page
     const handlePageShow = () => {
       void loadStoreSettings();
     };
@@ -275,7 +310,10 @@ export default function Home() {
     };
 
     window.addEventListener("pageshow", handlePageShow);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener(
+      "visibilitychange",
+      handleVisibilityChange
+    );
 
     return () => {
       isMounted = false;
@@ -392,7 +430,9 @@ export default function Home() {
     setToast(t.addedToast);
 
     window.setTimeout(() => {
-      setAddedProduct((current) => (current === id ? null : current));
+      setAddedProduct((current) =>
+        current === id ? null : current
+      );
       setToast("");
     }, 1800);
   };
@@ -409,7 +449,10 @@ export default function Home() {
     };
 
     try {
-      localStorage.setItem("cats-world-cart", JSON.stringify(updatedCart));
+      localStorage.setItem(
+        "cats-world-cart",
+        JSON.stringify(updatedCart)
+      );
 
       trackEvent("add_to_cart", {
         currency: "SAR",
@@ -491,7 +534,7 @@ export default function Home() {
           <a href="/" className="hidden md:flex items-center gap-3 min-w-0">
             {logoUrl && !logoFailed ? (
               <img
-                src={logoUrl}
+                src={freshImageUrl(logoUrl)}
                 alt={`${storeName} Logo`}
                 onError={() => setLogoFailed(true)}
                 className="w-14 h-14 object-contain"
@@ -519,7 +562,7 @@ export default function Home() {
             <div className="flex items-center justify-center gap-1.5 max-w-full">
               {logoUrl && !logoFailed ? (
                 <img
-                  src={logoUrl}
+                  src={freshImageUrl(logoUrl)}
                   alt={`${storeName} Logo`}
                   onError={() => setLogoFailed(true)}
                   className="w-8 h-8 object-contain shrink-0"
@@ -620,10 +663,10 @@ export default function Home() {
               }`}
             >
               <img
-                src={
+                src={freshImageUrl(
                   slide.image_url ||
                   defaultSlides[index % defaultSlides.length].image_url
-                }
+                )}
                 alt={slide.title || "Cat's World"}
                 loading={index === 0 ? "eager" : "lazy"}
                 className="absolute inset-0 w-full h-full object-cover object-center"
