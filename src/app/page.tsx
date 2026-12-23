@@ -76,7 +76,8 @@ export default function Home() {
   const [storeName, setStoreName] = useState("Cat’s World");
   const [logoFailed, setLogoFailed] = useState(false);
 
-  // Load Store Logo and Name
+  const [menuOpen, setMenuOpen] = useState(false);
+
   useEffect(() => {
     async function loadStoreIdentity() {
       const { data, error } = await supabase
@@ -98,7 +99,6 @@ export default function Home() {
     void loadStoreIdentity();
   }, []);
 
-  // Load saved cart
   useEffect(() => {
     try {
       const savedCart = localStorage.getItem("cats-world-cart");
@@ -135,7 +135,6 @@ export default function Home() {
     setCartLoaded(true);
   }, []);
 
-  // Save cart automatically
   useEffect(() => {
     if (!cartLoaded) return;
 
@@ -146,7 +145,6 @@ export default function Home() {
     }
   }, [cart, cartLoaded]);
 
-  // Track product list view
   useEffect(() => {
     trackEvent("view_item_list", {
       item_list_name: "Best Sellers",
@@ -160,7 +158,6 @@ export default function Home() {
     });
   }, []);
 
-  // Add product to cart
   const addToCart = (id: number) => {
     const product = products.find((item) => item.id === id);
 
@@ -196,7 +193,6 @@ export default function Home() {
     }, 1800);
   };
 
-  // Buy Now: Add product and go directly to checkout
   const buyNow = (id: number) => {
     if (!cartLoaded) return;
 
@@ -230,7 +226,6 @@ export default function Home() {
       });
 
       setCart(updatedCart);
-
       window.location.href = "/checkout";
     } catch (error) {
       console.error("Could not save cart for checkout:", error);
@@ -238,16 +233,16 @@ export default function Home() {
     }
   };
 
-  // Cart count
   const totalItems = Object.values(cart).reduce(
     (sum, quantity) => sum + quantity,
     0
   );
 
-  // Search
   const filteredProducts = products.filter((product) =>
     product.name.toLowerCase().includes(search.toLowerCase())
   );
+
+  const closeMenu = () => setMenuOpen(false);
 
   return (
     <main className="min-h-screen bg-[#fffaf4] text-[#30221f]">
@@ -261,10 +256,12 @@ export default function Home() {
       <header className="sticky top-0 z-40 bg-[#fffaf4]/95 backdrop-blur border-b border-[#eadbd2]">
         <div className="max-w-7xl mx-auto px-4 sm:px-5 py-3 sm:py-4 flex justify-between items-center gap-3">
 
+          {/* Logo */}
           <a
             href="/"
             className="flex items-center gap-3 min-w-0"
             aria-label="Cat's World Home"
+            onClick={closeMenu}
           >
             {logoUrl && !logoFailed ? (
               <img
@@ -287,13 +284,34 @@ export default function Home() {
             </div>
           </a>
 
+          {/* Desktop Menu */}
           <nav className="hidden md:flex gap-8 text-sm shrink-0">
-            <a href="/">Home</a>
-            <a href="#shop">Shop</a>
-            <a href="#categories">Categories</a>
-            <a href="#about">About Us</a>
+            <a href="/" className="hover:text-[#a77b45] transition">Home</a>
+            <a href="#shop" className="hover:text-[#a77b45] transition">Shop</a>
+            <a href="#categories" className="hover:text-[#a77b45] transition">Categories</a>
+            <a href="#about" className="hover:text-[#a77b45] transition">About Us</a>
           </nav>
 
+          {/* Mobile Menu Button */}
+          <button
+            type="button"
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="md:hidden flex flex-col justify-center items-center w-11 h-11 rounded-lg border border-[#eadbd2] text-[#641e32] hover:bg-[#f4eae1] transition shrink-0"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+          >
+            {menuOpen ? (
+              <span className="text-3xl leading-none">×</span>
+            ) : (
+              <span className="flex flex-col gap-[5px]">
+                <span className="block w-6 h-[2px] bg-[#641e32]" />
+                <span className="block w-6 h-[2px] bg-[#641e32]" />
+                <span className="block w-6 h-[2px] bg-[#641e32]" />
+              </span>
+            )}
+          </button>
+
+          {/* Cart */}
           <a
             href="/cart"
             className="relative text-2xl shrink-0"
@@ -305,8 +323,56 @@ export default function Home() {
               {cartLoaded ? totalItems : 0}
             </span>
           </a>
-
         </div>
+
+        {/* Mobile Dropdown Menu */}
+        {menuOpen && (
+          <nav className="md:hidden border-t border-[#eadbd2] bg-[#fffaf4] shadow-lg px-5 py-4">
+            <div className="max-w-7xl mx-auto flex flex-col">
+
+              <a
+                href="/"
+                onClick={closeMenu}
+                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold hover:text-[#a77b45]"
+              >
+                🏠 Home
+              </a>
+
+              <a
+                href="#shop"
+                onClick={closeMenu}
+                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold hover:text-[#a77b45]"
+              >
+                🛍️ Shop
+              </a>
+
+              <a
+                href="#categories"
+                onClick={closeMenu}
+                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold hover:text-[#a77b45]"
+              >
+                🐱 Categories
+              </a>
+
+              <a
+                href="#about"
+                onClick={closeMenu}
+                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold hover:text-[#a77b45]"
+              >
+                ❤️ About Us
+              </a>
+
+              <a
+                href="/cart"
+                onClick={closeMenu}
+                className="py-4 text-[#641e32] font-semibold hover:text-[#a77b45]"
+              >
+                🛒 My Cart ({totalItems})
+              </a>
+
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* Hero */}
@@ -420,7 +486,6 @@ export default function Home() {
           {filteredProducts.map((product) => (
             <article key={product.id} className="group">
 
-              {/* Clickable Product Image */}
               <a
                 href={`/products/${product.id}`}
                 aria-label={`View ${product.name}`}
@@ -437,7 +502,6 @@ export default function Home() {
                 {product.category.toUpperCase()}
               </p>
 
-              {/* Clickable Product Name */}
               <h3 className="font-serif text-base md:text-lg mt-1">
                 <a
                   href={`/products/${product.id}`}
@@ -448,11 +512,9 @@ export default function Home() {
               </h3>
 
               <div className="flex items-center justify-between gap-2 mt-3">
-
                 <span className="font-semibold text-[#641e32]">
                   {product.price} SAR
                 </span>
-
               </div>
 
               <div className="grid grid-cols-1 gap-2 mt-3">
@@ -465,7 +527,9 @@ export default function Home() {
                       : "bg-[#641e32] text-white hover:bg-[#842b45]"
                   }`}
                 >
-                  {addedProduct === product.id ? "✓ Added to Cart" : "+ Add to Cart"}
+                  {addedProduct === product.id
+                    ? "✓ Added to Cart"
+                    : "+ Add to Cart"}
                 </button>
 
                 <button
