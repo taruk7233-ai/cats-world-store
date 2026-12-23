@@ -12,7 +12,16 @@ declare global {
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+  {
+    global: {
+      fetch: (input, init) =>
+        fetch(input, {
+          ...init,
+          cache: "no-store",
+        }),
+    },
+  }
 );
 
 const products = [
@@ -137,6 +146,34 @@ function trackEvent(eventName: string, eventData: Record<string, unknown>) {
   window.dataLayer.push({ event: eventName, ecommerce: eventData });
 }
 
+function cleanSlides(value: unknown): HeroSlide[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter((slide) => slide && typeof slide === "object")
+    .map((slide: any) => ({
+      image_url:
+        typeof slide.image_url === "string" ? slide.image_url.trim() : "",
+      title:
+        typeof slide.title === "string" ? slide.title.trim() : "",
+      description:
+        typeof slide.description === "string"
+          ? slide.description.trim()
+          : "",
+      button_text:
+        typeof slide.button_text === "string"
+          ? slide.button_text.trim()
+          : "SHOP NOW",
+      button_link:
+        typeof slide.button_link === "string" &&
+        slide.button_link.trim()
+          ? slide.button_link.trim()
+          : "#shop",
+      enabled: slide.enabled === true,
+    }))
+    .filter((slide) => slide.enabled);
+}
+
 export default function Home() {
   const [cart, setCart] = useState<Record<number, number>>({});
   const [cartLoaded, setCartLoaded] = useState(false);
@@ -155,11 +192,13 @@ export default function Home() {
 
   const isArabic = language === "ar";
   const t = translations[language];
-  const currentSlide = slides[activeSlide] || defaultSlides[0];
+  const currentSlide = slides[activeSlide] || slides[0] || defaultSlides[0];
 
+  // Load saved language
   useEffect(() => {
     try {
       const savedLanguage = localStorage.getItem("cats-world-language");
+
       if (savedLanguage === "ar" || savedLanguage === "en") {
         setLanguage(savedLanguage);
       }
@@ -168,6 +207,7 @@ export default function Home() {
     }
   }, []);
 
+  // Save language
   useEffect(() => {
     try {
       localStorage.setItem("cats-world-language", language);
@@ -176,38 +216,78 @@ export default function Home() {
     }
   }, [language]);
 
+  // Load the latest Store Settings and Hero Slides from Supabase
   useEffect(() => {
+    let isMounted = true;
+    let isLoading = false;
+
     async function loadStoreSettings() {
-      const { data, error } = await supabase
-        .from("store_settings")
-        .select("logo_url, store_name, hero_slides")
-        .eq("id", 1)
-        .single();
+      if (isLoading) return;
+      isLoading = true;
 
-      if (error) {
-        console.error("Could not load store settings:", error.message);
-        return;
-      }
+      try {
+        const { data, error } = await supabase
+          .from("store_settings")
+          .select("logo_url, store_name, hero_slides")
+          .eq("id", 1)
+          .single();
 
-      setLogoUrl(data?.logo_url || "");
-      setStoreName(data?.store_name || "Cat’s World");
-      setLogoFailed(false);
+        if (!isMounted) return;
 
-      if (Array.isArray(data?.hero_slides)) {
-        const enabledSlides = data.hero_slides.filter(
-          (slide: HeroSlide) => slide.enabled === true
-        );
-
-        if (enabledSlides.length > 0) {
-          setSlides(enabledSlides);
-          setActiveSlide(0);
+        if (error) {
+          console.error("Could not load store settings:", error.message);
+          return;
         }
+
+        setLogoUrl(data?.logo_url || "");
+        setStoreName(data?.store_name || "Cat’s World");
+        setLogoFailed(false);
+
+        const latestSlides = cleanSlides(data?.hero_slides);
+
+        if (latestSlides.length > 0) {
+          setSlides(latestSlides);
+          setActiveSlide(0);
+          console.log("Latest Hero Slides loaded:", latestSlides.length);
+        } else {
+          setSlides(defaultSlides);
+          setActiveSlide(0);
+          console.log("Using default Hero Slides");
+        }
+      } catch (error) {
+        console.error("Store Settings loading failed:", error);
+      } finally {
+        isLoading = false;
       }
     }
 
     void loadStoreSettings();
+
+    // Reload settings when the customer returns to the page
+    const handlePageShow = () => {
+      void loadStoreSettings();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void loadStoreSettings();
+      }
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener(
+        "visibilitychange",
+        handleVisibilityChange
+      );
+    };
   }, []);
 
+  // Automatic Hero Slider
   useEffect(() => {
     if (slides.length <= 1) return;
 
@@ -218,6 +298,7 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [slides.length]);
 
+  // Load saved Cart
   useEffect(() => {
     try {
       const savedCart = localStorage.getItem("cats-world-cart");
@@ -225,13 +306,21 @@ export default function Home() {
       if (savedCart) {
         const parsedCart = JSON.parse(savedCart);
 
-        if (parsedCart && typeof parsedCart === "object" && !Array.isArray(parsedCart)) {
+        if (
+          parsedCart &&
+          typeof parsedCart === "object" &&
+          !Array.isArray(parsedCart)
+        ) {
           const validCart: Record<number, number> = {};
 
           products.forEach((product) => {
             const quantity = parsedCart[product.id];
 
-            if (Number.isInteger(quantity) && quantity > 0 && quantity <= 999) {
+            if (
+              Number.isInteger(quantity) &&
+              quantity > 0 &&
+              quantity <= 999
+            ) {
               validCart[product.id] = quantity;
             }
           });
@@ -246,6 +335,7 @@ export default function Home() {
     setCartLoaded(true);
   }, []);
 
+  // Save Cart
   useEffect(() => {
     if (!cartLoaded) return;
 
@@ -256,6 +346,7 @@ export default function Home() {
     }
   }, [cart, cartLoaded]);
 
+  // Google Analytics / Google Tag Manager
   useEffect(() => {
     trackEvent("view_item_list", {
       item_list_name: "Best Sellers",
@@ -281,21 +372,27 @@ export default function Home() {
     trackEvent("add_to_cart", {
       currency: "SAR",
       value: product.price,
-      items: [{
-        item_id: String(product.id),
-        item_name: product.name,
-        item_category: product.category,
-        price: product.price,
-        quantity: 1,
-      }],
+      items: [
+        {
+          item_id: String(product.id),
+          item_name: product.name,
+          item_category: product.category,
+          price: product.price,
+          quantity: 1,
+        },
+      ],
     });
 
-    setCart((old) => ({ ...old, [id]: (old[id] || 0) + 1 }));
+    setCart((old) => ({
+      ...old,
+      [id]: (old[id] || 0) + 1,
+    }));
+
     setAddedProduct(id);
     setToast(t.addedToast);
 
     window.setTimeout(() => {
-      setAddedProduct((current) => current === id ? null : current);
+      setAddedProduct((current) => (current === id ? null : current));
       setToast("");
     }, 1800);
   };
@@ -306,7 +403,10 @@ export default function Home() {
     const product = products.find((item) => item.id === id);
     if (!product) return;
 
-    const updatedCart = { ...cart, [id]: (cart[id] || 0) + 1 };
+    const updatedCart = {
+      ...cart,
+      [id]: (cart[id] || 0) + 1,
+    };
 
     try {
       localStorage.setItem("cats-world-cart", JSON.stringify(updatedCart));
@@ -314,13 +414,15 @@ export default function Home() {
       trackEvent("add_to_cart", {
         currency: "SAR",
         value: product.price,
-        items: [{
-          item_id: String(product.id),
-          item_name: product.name,
-          item_category: product.category,
-          price: product.price,
-          quantity: 1,
-        }],
+        items: [
+          {
+            item_id: String(product.id),
+            item_name: product.name,
+            item_category: product.category,
+            price: product.price,
+            quantity: 1,
+          },
+        ],
       });
 
       setCart(updatedCart);
@@ -345,9 +447,10 @@ export default function Home() {
   const closeMenu = () => setMenuOpen(false);
 
   const changeSlide = (direction: number) => {
-    setActiveSlide((current) =>
-      (current + direction + slides.length) % slides.length
-    );
+    setActiveSlide((current) => {
+      const total = slides.length;
+      return (current + direction + total) % total;
+    });
   };
 
   return (
@@ -361,7 +464,7 @@ export default function Home() {
         {t.delivery}
       </div>
 
-      {/* Professional Header */}
+      {/* Header */}
       <header className="sticky top-0 z-50 bg-[#fffaf4]/95 backdrop-blur-xl border-b border-[#eadbd2] shadow-sm">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 h-[76px] sm:h-[88px] grid grid-cols-[44px_1fr_auto] md:flex md:justify-between items-center gap-2">
 
@@ -396,6 +499,7 @@ export default function Home() {
             ) : (
               <span className="text-4xl">🐱</span>
             )}
+
             <div>
               <div className="font-serif text-2xl font-bold text-[#641e32] leading-tight">
                 {storeName}<span className="text-[#c69b59]">.</span>
@@ -423,10 +527,12 @@ export default function Home() {
               ) : (
                 <span className="text-[22px] leading-none">🐱</span>
               )}
+
               <span className="font-serif text-[16px] font-bold text-[#641e32] whitespace-nowrap">
                 {storeName}
               </span>
             </div>
+
             <span className="text-[8px] tracking-[2.2px] text-[#987c70] mt-2 whitespace-nowrap">
               PREMIUM PET STORE
             </span>
@@ -443,7 +549,7 @@ export default function Home() {
           {/* Right Actions */}
           <div className="flex items-center justify-end gap-2 sm:gap-3">
 
-            {/* Translate Button */}
+            {/* Language Button */}
             <button
               type="button"
               onClick={() => setLanguage(isArabic ? "en" : "ar")}
@@ -460,7 +566,7 @@ export default function Home() {
               </span>
             </button>
 
-            {/* Cart Icon */}
+            {/* Cart */}
             <a
               href="/cart"
               className="relative w-10 h-10 flex items-center justify-center rounded-lg text-[#641e32] hover:bg-[#f4eae1] transition"
@@ -470,6 +576,7 @@ export default function Home() {
                 <path d="M5 8h14l1 13H4L5 8Z" />
                 <path d="M9 9V6a3 3 0 0 1 6 0v3" />
               </svg>
+
               <span className="absolute top-0 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-[#641e32] text-white text-[9px] font-bold flex items-center justify-center">
                 {cartLoaded ? totalItems : 0}
               </span>
@@ -499,30 +606,47 @@ export default function Home() {
         )}
       </header>
 
-      {/* Premium Hero Slider */}
+      {/* Hero Slider */}
       <section className="relative w-full overflow-hidden bg-[#29171c]">
         <div className="relative min-h-[490px] h-[72vh] max-h-[680px] flex items-center">
 
           {slides.map((slide, index) => (
             <div
-              key={index}
+              key={`${slide.image_url}-${index}`}
               className={`absolute inset-0 transition-opacity duration-1000 ${
-                index === activeSlide ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+                index === activeSlide
+                  ? "opacity-100 z-10"
+                  : "opacity-0 z-0 pointer-events-none"
               }`}
             >
               <img
-                src={slide.image_url || defaultSlides[index % defaultSlides.length].image_url}
+                src={
+                  slide.image_url ||
+                  defaultSlides[index % defaultSlides.length].image_url
+                }
                 alt={slide.title || "Cat's World"}
+                loading={index === 0 ? "eager" : "lazy"}
                 className="absolute inset-0 w-full h-full object-cover object-center"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#241319]/85 via-[#241319]/55 to-[#241319]/15" />
+
+              <div
+                className={`absolute inset-0 ${
+                  isArabic
+                    ? "bg-gradient-to-l from-[#241319]/85 via-[#241319]/55 to-[#241319]/15"
+                    : "bg-gradient-to-r from-[#241319]/85 via-[#241319]/55 to-[#241319]/15"
+                }`}
+              />
+
               <div className="absolute inset-0 bg-gradient-to-t from-[#241319]/40 via-transparent to-[#241319]/10" />
             </div>
           ))}
 
           <div className="relative z-20 max-w-7xl mx-auto w-full px-7 sm:px-12 md:px-16 py-16">
-            <div className={`max-w-[620px] text-white ${isArabic ? "mr-auto text-right" : "mr-0 text-left"}`}>
-
+            <div
+              className={`max-w-[620px] text-white ${
+                isArabic ? "mr-auto text-right" : "mr-0 text-left"
+              }`}
+            >
               <p className="text-[#e0bd82] tracking-[3px] text-[10px] sm:text-xs font-bold mb-5">
                 {t.welcome}
               </p>
@@ -534,7 +658,8 @@ export default function Home() {
               </h1>
 
               <p className="mt-5 text-[#f1e5dc] leading-7 max-w-md text-[13px] sm:text-base">
-                {isArabic && currentSlide.description === defaultSlides[0].description
+                {isArabic &&
+                currentSlide.description === defaultSlides[0].description
                   ? t.heroDescription
                   : currentSlide.description}
               </p>
@@ -543,7 +668,8 @@ export default function Home() {
                 href={currentSlide.button_link || "#shop"}
                 className="inline-flex items-center justify-center mt-7 bg-[#641e32] text-white px-7 sm:px-9 py-3.5 sm:py-4 text-[11px] sm:text-xs font-semibold tracking-[2px] hover:bg-[#842b45] transition shadow-lg"
               >
-                {isArabic && currentSlide.button_text === defaultSlides[0].button_text
+                {isArabic &&
+                currentSlide.button_text === defaultSlides[0].button_text
                   ? t.shopCollection
                   : currentSlide.button_text}
                 <span className="ml-2">→</span>
@@ -555,19 +681,21 @@ export default function Home() {
             </div>
           </div>
 
+          {/* Slider Arrows */}
           {slides.length > 1 && (
             <>
               <button
                 type="button"
-                onClick={() => changeSlide(-1)}
+                onClick={() => changeSlide(isArabic ? 1 : -1)}
                 aria-label="Previous slide"
                 className="absolute z-30 left-3 sm:left-6 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full border border-white/40 bg-black/20 text-white backdrop-blur hover:bg-white/20 transition text-xl"
               >
                 ‹
               </button>
+
               <button
                 type="button"
-                onClick={() => changeSlide(1)}
+                onClick={() => changeSlide(isArabic ? -1 : 1)}
                 aria-label="Next slide"
                 className="absolute z-30 right-3 sm:right-6 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full border border-white/40 bg-black/20 text-white backdrop-blur hover:bg-white/20 transition text-xl"
               >
@@ -576,6 +704,7 @@ export default function Home() {
             </>
           )}
 
+          {/* Slider Dots */}
           <div className="absolute z-30 bottom-6 left-0 right-0 flex justify-center gap-2.5">
             {slides.map((_, index) => (
               <button
@@ -584,7 +713,9 @@ export default function Home() {
                 onClick={() => setActiveSlide(index)}
                 aria-label={`Go to slide ${index + 1}`}
                 className={`h-[3px] rounded-full transition-all duration-300 ${
-                  activeSlide === index ? "w-9 bg-white" : "w-4 bg-white/50"
+                  activeSlide === index
+                    ? "w-9 bg-white"
+                    : "w-4 bg-white/50"
                 }`}
               />
             ))}
@@ -596,7 +727,9 @@ export default function Home() {
       <section id="categories" className="bg-[#f4eae1] py-12 sm:py-16">
         <div className="max-w-7xl mx-auto px-5">
           <div className="text-center mb-9 sm:mb-11">
-            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.explore}</p>
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">
+              {t.explore}
+            </p>
             <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">
               {t.shopByCategory}
             </h2>
@@ -615,8 +748,12 @@ export default function Home() {
                 className="bg-[#fffaf4] p-5 sm:p-8 text-center hover:-translate-y-1 transition shadow-sm border border-[#eadbd2]/60"
               >
                 <span className="text-3xl sm:text-4xl">{emoji}</span>
-                <h3 className="font-serif text-base sm:text-lg text-[#641e32] mt-3">{name}</h3>
-                <p className="text-[10px] sm:text-xs text-[#987c70] mt-2">{t.exploreCollection} →</p>
+                <h3 className="font-serif text-base sm:text-lg text-[#641e32] mt-3">
+                  {name}
+                </h3>
+                <p className="text-[10px] sm:text-xs text-[#987c70] mt-2">
+                  {t.exploreCollection} →
+                </p>
               </a>
             ))}
           </div>
@@ -624,11 +761,18 @@ export default function Home() {
       </section>
 
       {/* Products */}
-      <section id="shop" className="max-w-7xl mx-auto px-4 sm:px-5 py-14 sm:py-16">
+      <section
+        id="shop"
+        className="max-w-7xl mx-auto px-4 sm:px-5 py-14 sm:py-16"
+      >
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-5 mb-8 sm:mb-10">
           <div>
-            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.selection}</p>
-            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">{t.bestSellers}</h2>
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">
+              {t.selection}
+            </p>
+            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">
+              {t.bestSellers}
+            </h2>
           </div>
 
           <input
@@ -651,6 +795,7 @@ export default function Home() {
                 <img
                   src={product.image}
                   alt={product.name}
+                  loading="lazy"
                   className="w-full h-40 sm:h-52 md:h-64 object-cover group-hover:scale-105 transition duration-500"
                 />
               </a>
@@ -660,7 +805,10 @@ export default function Home() {
               </p>
 
               <h3 className="font-serif text-sm sm:text-lg mt-1 leading-snug">
-                <a href={`/products/${product.id}`} className="hover:text-[#a77b45] transition">
+                <a
+                  href={`/products/${product.id}`}
+                  className="hover:text-[#a77b45] transition"
+                >
                   {product.name}
                 </a>
               </h3>
@@ -671,6 +819,7 @@ export default function Home() {
 
               <div className="grid grid-cols-1 gap-2 mt-3">
                 <button
+                  type="button"
                   onClick={() => addToCart(product.id)}
                   className={`w-full text-[10px] sm:text-xs py-3 transition ${
                     addedProduct === product.id
@@ -682,6 +831,7 @@ export default function Home() {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => buyNow(product.id)}
                   disabled={!cartLoaded}
                   className="w-full text-[10px] sm:text-xs py-3 border border-[#641e32] text-[#641e32] hover:bg-[#f4eae1] transition disabled:opacity-50"
@@ -694,14 +844,23 @@ export default function Home() {
         </div>
 
         {filteredProducts.length === 0 && (
-          <p className="text-center py-12 text-[#987c70]">{t.noProducts}</p>
+          <p className="text-center py-12 text-[#987c70]">
+            {t.noProducts}
+          </p>
         )}
       </section>
 
       {/* About */}
-      <section id="about" className="bg-[#641e32] text-white text-center py-14 sm:py-16 px-5">
-        <p className="text-[#d7b57e] tracking-[4px] text-[10px]">{t.promise}</p>
-        <h2 className="font-serif text-3xl sm:text-4xl mt-4">{t.aboutTitle}</h2>
+      <section
+        id="about"
+        className="bg-[#641e32] text-white text-center py-14 sm:py-16 px-5"
+      >
+        <p className="text-[#d7b57e] tracking-[4px] text-[10px]">
+          {t.promise}
+        </p>
+        <h2 className="font-serif text-3xl sm:text-4xl mt-4">
+          {t.aboutTitle}
+        </h2>
         <p className="text-sm text-[#eadbd2] max-w-lg mx-auto mt-5 leading-7">
           {t.aboutDescription}
         </p>
