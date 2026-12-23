@@ -16,34 +16,10 @@ const supabase = createClient(
 );
 
 const products = [
-  {
-    id: 1,
-    name: "Luxury Cat Collar",
-    category: "Collars",
-    price: 35,
-    image: "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=600",
-  },
-  {
-    id: 2,
-    name: "Cute Cat Toy",
-    category: "Toys",
-    price: 25,
-    image: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600",
-  },
-  {
-    id: 3,
-    name: "Premium Cat Bed",
-    category: "Accessories",
-    price: 89,
-    image: "https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=600",
-  },
-  {
-    id: 4,
-    name: "Royal Cat Collection",
-    category: "Clothing",
-    price: 55,
-    image: "https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=600",
-  },
+  { id: 1, name: "Luxury Cat Collar", category: "Collars", price: 35, image: "https://images.unsplash.com/photo-1573865526739-10659fec78a5?w=600" },
+  { id: 2, name: "Cute Cat Toy", category: "Toys", price: 25, image: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600" },
+  { id: 3, name: "Premium Cat Bed", category: "Accessories", price: 89, image: "https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=600" },
+  { id: 4, name: "Royal Cat Collection", category: "Clothing", price: 55, image: "https://images.unsplash.com/photo-1533738363-b7f9aef128ce?w=600" },
 ];
 
 type HeroSlide = {
@@ -67,7 +43,7 @@ const defaultSlides: HeroSlide[] = [
   {
     image_url: "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=1400",
     title: "Comfort Meets Luxury",
-    description: "Make every moment special for your cat with our beautiful collection.",
+    description: "Make every moment special for your cat.",
     button_text: "EXPLORE NOW",
     button_link: "#shop",
     enabled: true,
@@ -104,7 +80,7 @@ const translations = {
     noProducts: "No products found.",
     addToCart: "+ Add to Cart",
     added: "✓ Added to Cart",
-    buyNow: "BUY NOW →",
+    buyNow: "BUY NOW",
     promise: "OUR PROMISE",
     aboutTitle: "A Little More Love, Every Day.",
     aboutDescription: "At Cat’s World, we believe every cat deserves comfort, happiness and a little luxury.",
@@ -138,7 +114,7 @@ const translations = {
     noProducts: "لم يتم العثور على منتجات.",
     addToCart: "+ أضف إلى السلة",
     added: "✓ تمت الإضافة",
-    buyNow: "اشتر الآن ←",
+    buyNow: "اشتر الآن",
     promise: "وعدنا لكم",
     aboutTitle: "المزيد من الحب كل يوم.",
     aboutDescription: "في عالم القطط، نؤمن أن كل قطة تستحق الراحة والسعادة والقليل من الرفاهية.",
@@ -153,23 +129,12 @@ const translations = {
   },
 };
 
-function trackEvent(
-  eventName: string,
-  eventData: Record<string, unknown>
-) {
+function trackEvent(eventName: string, eventData: Record<string, unknown>) {
   if (typeof window === "undefined") return;
 
   window.dataLayer = window.dataLayer || [];
-
-  window.dataLayer.push({
-    event: eventName,
-    ecommerce: null,
-  });
-
-  window.dataLayer.push({
-    event: eventName,
-    ecommerce: eventData,
-  });
+  window.dataLayer.push({ event: eventName, ecommerce: null });
+  window.dataLayer.push({ event: eventName, ecommerce: eventData });
 }
 
 export default function Home() {
@@ -185,17 +150,16 @@ export default function Home() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [language, setLanguage] = useState<"en" | "ar">("en");
-
   const [slides, setSlides] = useState<HeroSlide[]>(defaultSlides);
   const [activeSlide, setActiveSlide] = useState(0);
 
   const isArabic = language === "ar";
   const t = translations[language];
+  const currentSlide = slides[activeSlide] || defaultSlides[0];
 
   useEffect(() => {
     try {
       const savedLanguage = localStorage.getItem("cats-world-language");
-
       if (savedLanguage === "ar" || savedLanguage === "en") {
         setLanguage(savedLanguage);
       }
@@ -245,13 +209,13 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      setActiveSlide((current) => {
-        return (current + 1) % slides.length;
-      });
+    if (slides.length <= 1) return;
+
+    const timer = window.setInterval(() => {
+      setActiveSlide((current) => (current + 1) % slides.length);
     }, 5000);
 
-    return () => window.clearInterval(interval);
+    return () => window.clearInterval(timer);
   }, [slides.length]);
 
   useEffect(() => {
@@ -261,21 +225,13 @@ export default function Home() {
       if (savedCart) {
         const parsedCart = JSON.parse(savedCart);
 
-        if (
-          parsedCart &&
-          typeof parsedCart === "object" &&
-          !Array.isArray(parsedCart)
-        ) {
+        if (parsedCart && typeof parsedCart === "object" && !Array.isArray(parsedCart)) {
           const validCart: Record<number, number> = {};
 
           products.forEach((product) => {
             const quantity = parsedCart[product.id];
 
-            if (
-              Number.isInteger(quantity) &&
-              quantity > 0 &&
-              quantity <= 999
-            ) {
+            if (Number.isInteger(quantity) && quantity > 0 && quantity <= 999) {
               validCart[product.id] = quantity;
             }
           });
@@ -313,37 +269,33 @@ export default function Home() {
     });
   }, []);
 
+  const totalItems = Object.values(cart).reduce(
+    (sum, quantity) => sum + quantity,
+    0
+  );
+
   const addToCart = (id: number) => {
     const product = products.find((item) => item.id === id);
-
     if (!product) return;
 
     trackEvent("add_to_cart", {
       currency: "SAR",
       value: product.price,
-      items: [
-        {
-          item_id: String(product.id),
-          item_name: product.name,
-          item_category: product.category,
-          price: product.price,
-          quantity: 1,
-        },
-      ],
+      items: [{
+        item_id: String(product.id),
+        item_name: product.name,
+        item_category: product.category,
+        price: product.price,
+        quantity: 1,
+      }],
     });
 
-    setCart((old) => ({
-      ...old,
-      [id]: (old[id] || 0) + 1,
-    }));
-
+    setCart((old) => ({ ...old, [id]: (old[id] || 0) + 1 }));
     setAddedProduct(id);
     setToast(t.addedToast);
 
     window.setTimeout(() => {
-      setAddedProduct((current) =>
-        current === id ? null : current
-      );
+      setAddedProduct((current) => current === id ? null : current);
       setToast("");
     }, 1800);
   };
@@ -352,32 +304,23 @@ export default function Home() {
     if (!cartLoaded) return;
 
     const product = products.find((item) => item.id === id);
-
     if (!product) return;
 
-    const updatedCart = {
-      ...cart,
-      [id]: (cart[id] || 0) + 1,
-    };
+    const updatedCart = { ...cart, [id]: (cart[id] || 0) + 1 };
 
     try {
-      localStorage.setItem(
-        "cats-world-cart",
-        JSON.stringify(updatedCart)
-      );
+      localStorage.setItem("cats-world-cart", JSON.stringify(updatedCart));
 
       trackEvent("add_to_cart", {
         currency: "SAR",
         value: product.price,
-        items: [
-          {
-            item_id: String(product.id),
-            item_name: product.name,
-            item_category: product.category,
-            price: product.price,
-            quantity: 1,
-          },
-        ],
+        items: [{
+          item_id: String(product.id),
+          item_name: product.name,
+          item_category: product.category,
+          price: product.price,
+          quantity: 1,
+        }],
       });
 
       setCart(updatedCart);
@@ -388,22 +331,9 @@ export default function Home() {
     }
   };
 
-  const totalItems = Object.values(cart).reduce(
-    (sum, quantity) => sum + quantity,
-    0
-  );
-
   const filteredProducts = products.filter((product) =>
     product.name.toLowerCase().includes(search.toLowerCase())
   );
-
-  const closeMenu = () => setMenuOpen(false);
-
-  const changeSlide = (direction: number) => {
-    setActiveSlide((current) => {
-      return (current + direction + slides.length) % slides.length;
-    });
-  };
 
   const categoryNames: Record<string, string> = {
     Collars: t.collars,
@@ -412,7 +342,13 @@ export default function Home() {
     Accessories: t.accessories,
   };
 
-  const currentSlide = slides[activeSlide] || defaultSlides[0];
+  const closeMenu = () => setMenuOpen(false);
+
+  const changeSlide = (direction: number) => {
+    setActiveSlide((current) =>
+      (current + direction + slides.length) % slides.length
+    );
+  };
 
   return (
     <main
@@ -421,207 +357,183 @@ export default function Home() {
       className="min-h-screen bg-[#fffaf4] text-[#30221f]"
     >
       {/* Announcement */}
-      <div className="bg-[#641e32] text-white text-center py-2 px-3 text-xs tracking-widest">
+      <div className="bg-[#641e32] text-white text-center py-2 px-3 text-[10px] sm:text-xs tracking-[1.5px]">
         {t.delivery}
       </div>
 
-      {/* Header */}
-      <header className="sticky top-0 z-40 bg-[#fffaf4]/95 backdrop-blur border-b border-[#eadbd2]">
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-5 py-3 sm:py-4 flex justify-between items-center gap-3">
+      {/* Professional Header */}
+      <header className="sticky top-0 z-50 bg-[#fffaf4]/95 backdrop-blur-xl border-b border-[#eadbd2] shadow-sm">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 h-[76px] sm:h-[88px] grid grid-cols-[44px_1fr_auto] md:flex md:justify-between items-center gap-2">
 
-          {/* Mobile Hamburger - Left */}
+          {/* Mobile Menu */}
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className="md:hidden flex flex-col justify-center items-center w-10 h-10 rounded-lg border border-[#eadbd2] text-[#641e32] hover:bg-[#f4eae1] transition shrink-0"
+            className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-[#eadbd2] text-[#641e32] hover:bg-[#f4eae1] transition"
             aria-label={menuOpen ? "Close menu" : "Open menu"}
             aria-expanded={menuOpen}
           >
             {menuOpen ? (
-              <span className="text-3xl leading-none">×</span>
+              <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" />
+              </svg>
             ) : (
-              <span className="flex flex-col gap-[5px]">
-                <span className="block w-6 h-[2px] bg-[#641e32]" />
-                <span className="block w-6 h-[2px] bg-[#641e32]" />
-                <span className="block w-6 h-[2px] bg-[#641e32]" />
-              </span>
+              <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+              </svg>
             )}
           </button>
 
-          {/* Desktop Logo */}
-          <a
-            href="/"
-            className="hidden md:flex items-center gap-3 min-w-0"
-            aria-label="Cat's World Home"
-          >
+          {/* Desktop Brand */}
+          <a href="/" className="hidden md:flex items-center gap-3 min-w-0">
             {logoUrl && !logoFailed ? (
               <img
                 src={logoUrl}
                 alt={`${storeName} Logo`}
                 onError={() => setLogoFailed(true)}
-                className="w-14 h-14 object-contain shrink-0"
+                className="w-14 h-14 object-contain"
               />
             ) : (
               <span className="text-4xl">🐱</span>
             )}
-
-            <div className="min-w-0">
-              <span className="text-2xl font-serif font-bold text-[#641e32]">
-                {storeName}
-                <span className="text-[#c69b59]">.</span>
-              </span>
-
-              <p className="text-[9px] tracking-[3px] text-[#987c70]">
+            <div>
+              <div className="font-serif text-2xl font-bold text-[#641e32] leading-tight">
+                {storeName}<span className="text-[#c69b59]">.</span>
+              </div>
+              <p className="text-[9px] tracking-[3px] text-[#987c70] mt-1">
                 PREMIUM PET STORE
               </p>
             </div>
           </a>
 
-          {/* Mobile Center Logo */}
+          {/* Mobile Centered Brand */}
           <a
             href="/"
-            className="md:hidden absolute left-1/2 -translate-x-1/2 flex items-center justify-center gap-1 max-w-[55%]"
+            className="md:hidden justify-self-center flex flex-col items-center justify-center min-w-0 leading-none"
             aria-label="Cat's World Home"
           >
-            {logoUrl && !logoFailed ? (
-              <img
-                src={logoUrl}
-                alt={`${storeName} Logo`}
-                onError={() => setLogoFailed(true)}
-                className="w-9 h-9 object-contain shrink-0"
-              />
-            ) : (
-              <span className="text-2xl">🐱</span>
-            )}
-
-            <span className="text-base font-serif font-bold text-[#641e32] truncate">
-              {storeName}
+            <div className="flex items-center justify-center gap-1.5 max-w-full">
+              {logoUrl && !logoFailed ? (
+                <img
+                  src={logoUrl}
+                  alt={`${storeName} Logo`}
+                  onError={() => setLogoFailed(true)}
+                  className="w-8 h-8 object-contain shrink-0"
+                />
+              ) : (
+                <span className="text-[22px] leading-none">🐱</span>
+              )}
+              <span className="font-serif text-[16px] font-bold text-[#641e32] whitespace-nowrap">
+                {storeName}
+              </span>
+            </div>
+            <span className="text-[8px] tracking-[2.2px] text-[#987c70] mt-2 whitespace-nowrap">
+              PREMIUM PET STORE
             </span>
           </a>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex gap-8 text-sm shrink-0">
+          <nav className="hidden md:flex items-center gap-8 text-sm text-[#503b36]">
             <a href="/" className="hover:text-[#a77b45] transition">{t.home}</a>
             <a href="#shop" className="hover:text-[#a77b45] transition">{t.shop}</a>
             <a href="#categories" className="hover:text-[#a77b45] transition">{t.categories}</a>
             <a href="#about" className="hover:text-[#a77b45] transition">{t.about}</a>
           </nav>
 
-          {/* Cart and Language */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Right Actions */}
+          <div className="flex items-center justify-end gap-2 sm:gap-3">
 
+            {/* Translate Button */}
             <button
               type="button"
               onClick={() => setLanguage(isArabic ? "en" : "ar")}
-              className="flex items-center gap-1 text-[#641e32] border border-[#eadbd2] rounded-lg px-2.5 py-2 hover:bg-[#f4eae1] transition text-xs font-semibold"
-              aria-label="Change website language"
+              className="h-10 flex items-center gap-1.5 px-2.5 sm:px-3 rounded-lg border border-[#eadbd2] bg-white text-[#641e32] hover:bg-[#f4eae1] transition"
+              aria-label="Translate website"
+              title="Change language"
             >
-              <span className="text-base">🌐</span>
-              {isArabic ? "EN" : "ع"}
+              <svg viewBox="0 0 24 24" className="w-[19px] h-[19px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z" />
+                <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
+              </svg>
+              <span className="text-[11px] font-bold tracking-wide">
+                {isArabic ? "EN" : "عربي"}
+              </span>
             </button>
 
+            {/* Cart Icon */}
             <a
               href="/cart"
-              className="relative text-2xl shrink-0 text-[#641e32]"
+              className="relative w-10 h-10 flex items-center justify-center rounded-lg text-[#641e32] hover:bg-[#f4eae1] transition"
               aria-label="Open shopping cart"
             >
-              🛍️
-
-              <span className="absolute -top-2 -right-3 bg-[#641e32] text-white rounded-full text-[10px] w-5 h-5 flex items-center justify-center">
+              <svg viewBox="0 0 24 24" className="w-[23px] h-[23px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 8h14l1 13H4L5 8Z" />
+                <path d="M9 9V6a3 3 0 0 1 6 0v3" />
+              </svg>
+              <span className="absolute top-0 right-0 min-w-[18px] h-[18px] px-1 rounded-full bg-[#641e32] text-white text-[9px] font-bold flex items-center justify-center">
                 {cartLoaded ? totalItems : 0}
               </span>
             </a>
           </div>
         </div>
 
-        {/* Mobile Dropdown Menu */}
+        {/* Mobile Dropdown */}
         {menuOpen && (
-          <nav className="md:hidden border-t border-[#eadbd2] bg-[#fffaf4] shadow-lg px-5 py-3">
-            <div className="max-w-7xl mx-auto flex flex-col">
-
-              <a
-                href="/"
-                onClick={closeMenu}
-                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold"
-              >
-                🏠 {t.home}
-              </a>
-
-              <a
-                href="#shop"
-                onClick={closeMenu}
-                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold"
-              >
-                🛍️ {t.shop}
-              </a>
-
-              <a
-                href="#categories"
-                onClick={closeMenu}
-                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold"
-              >
-                🐱 {t.categories}
-              </a>
-
-              <a
-                href="#about"
-                onClick={closeMenu}
-                className="py-4 border-b border-[#eadbd2] text-[#641e32] font-semibold"
-              >
-                ❤️ {t.about}
-              </a>
-
-              <a
-                href="/cart"
-                onClick={closeMenu}
-                className="py-4 text-[#641e32] font-semibold"
-              >
-                🛒 {t.myCart} ({totalItems})
-              </a>
-
-            </div>
+          <nav className="md:hidden border-t border-[#eadbd2] bg-[#fffaf4] shadow-xl px-5 py-2">
+            <a href="/" onClick={closeMenu} className="flex items-center gap-3 py-4 border-b border-[#eadbd2] text-[#641e32] font-medium">
+              <span>⌂</span>{t.home}
+            </a>
+            <a href="#shop" onClick={closeMenu} className="flex items-center gap-3 py-4 border-b border-[#eadbd2] text-[#641e32] font-medium">
+              <span>♡</span>{t.shop}
+            </a>
+            <a href="#categories" onClick={closeMenu} className="flex items-center gap-3 py-4 border-b border-[#eadbd2] text-[#641e32] font-medium">
+              <span>✧</span>{t.categories}
+            </a>
+            <a href="#about" onClick={closeMenu} className="flex items-center gap-3 py-4 border-b border-[#eadbd2] text-[#641e32] font-medium">
+              <span>♥</span>{t.about}
+            </a>
+            <a href="/cart" onClick={closeMenu} className="flex items-center gap-3 py-4 text-[#641e32] font-medium">
+              <span>▢</span>{t.myCart} ({totalItems})
+            </a>
           </nav>
         )}
       </header>
 
-      {/* Hero Image Slider */}
+      {/* Premium Hero Slider */}
       <section className="relative w-full overflow-hidden bg-[#29171c]">
-
-        <div className="relative min-h-[510px] md:min-h-[620px] flex items-center">
+        <div className="relative min-h-[490px] h-[72vh] max-h-[680px] flex items-center">
 
           {slides.map((slide, index) => (
             <div
               key={index}
               className={`absolute inset-0 transition-opacity duration-1000 ${
-                index === activeSlide
-                  ? "opacity-100 z-10"
-                  : "opacity-0 z-0 pointer-events-none"
+                index === activeSlide ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
               }`}
             >
               <img
                 src={slide.image_url || defaultSlides[index % defaultSlides.length].image_url}
-                alt={slide.title || "Cat's World collection"}
-                className="absolute inset-0 w-full h-full object-cover"
+                alt={slide.title || "Cat's World"}
+                className="absolute inset-0 w-full h-full object-cover object-center"
               />
-
-              <div className="absolute inset-0 bg-gradient-to-r from-[#241319]/90 via-[#241319]/60 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#241319]/85 via-[#241319]/55 to-[#241319]/15" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#241319]/40 via-transparent to-[#241319]/10" />
             </div>
           ))}
 
-          <div className="relative z-20 max-w-7xl mx-auto w-full px-6 sm:px-10 md:px-16 py-20">
-            <div className={`max-w-2xl text-white ${isArabic ? "mr-auto text-right" : "mr-auto text-left"}`}>
+          <div className="relative z-20 max-w-7xl mx-auto w-full px-7 sm:px-12 md:px-16 py-16">
+            <div className={`max-w-[620px] text-white ${isArabic ? "mr-auto text-right" : "mr-0 text-left"}`}>
 
-              <p className="text-[#e0bd82] tracking-[4px] text-xs font-bold mb-5">
+              <p className="text-[#e0bd82] tracking-[3px] text-[10px] sm:text-xs font-bold mb-5">
                 {t.welcome}
               </p>
 
-              <h1 className="font-serif text-4xl sm:text-5xl md:text-7xl leading-tight">
+              <h1 className="font-serif text-[38px] leading-[1.15] sm:text-5xl md:text-7xl md:leading-[1.12]">
                 {isArabic && currentSlide.title === defaultSlides[0].title
                   ? t.heroTitle
                   : currentSlide.title}
               </h1>
 
-              <p className="mt-6 text-[#f1e5dc] leading-7 max-w-xl text-sm sm:text-base">
+              <p className="mt-5 text-[#f1e5dc] leading-7 max-w-md text-[13px] sm:text-base">
                 {isArabic && currentSlide.description === defaultSlides[0].description
                   ? t.heroDescription
                   : currentSlide.description}
@@ -629,54 +541,50 @@ export default function Home() {
 
               <a
                 href={currentSlide.button_link || "#shop"}
-                className="inline-block mt-8 bg-[#641e32] text-white px-9 py-4 text-sm tracking-widest hover:bg-[#842b45] transition"
+                className="inline-flex items-center justify-center mt-7 bg-[#641e32] text-white px-7 sm:px-9 py-3.5 sm:py-4 text-[11px] sm:text-xs font-semibold tracking-[2px] hover:bg-[#842b45] transition shadow-lg"
               >
                 {isArabic && currentSlide.button_text === defaultSlides[0].button_text
                   ? t.shopCollection
-                  : currentSlide.button_text} →
+                  : currentSlide.button_text}
+                <span className="ml-2">→</span>
               </a>
 
-              <p className="mt-7 text-xs text-[#e5d0bc]">
+              <p className="mt-6 text-[9px] sm:text-[10px] tracking-[2px] text-[#e5d0bc]">
                 {t.quality}
               </p>
             </div>
           </div>
 
-          {/* Previous / Next */}
           {slides.length > 1 && (
             <>
               <button
                 type="button"
                 onClick={() => changeSlide(-1)}
                 aria-label="Previous slide"
-                className="absolute z-30 left-3 md:left-7 top-1/2 -translate-y-1/2 w-10 h-10 md:w-12 md:h-12 rounded-full bg-white/20 text-white backdrop-blur hover:bg-white/40 transition text-2xl"
+                className="absolute z-30 left-3 sm:left-6 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full border border-white/40 bg-black/20 text-white backdrop-blur hover:bg-white/20 transition text-xl"
               >
                 ‹
               </button>
-
               <button
                 type="button"
                 onClick={() => changeSlide(1)}
                 aria-label="Next slide"
-                className="absolute z-30 right-3 md:right-7 top-1/2 -translate-y-1/2 w-10 h-10 md:w-12 md:h-12 rounded-full bg-white/20 text-white backdrop-blur hover:bg-white/40 transition text-2xl"
+                className="absolute z-30 right-3 sm:right-6 top-1/2 -translate-y-1/2 w-9 h-9 sm:w-11 sm:h-11 rounded-full border border-white/40 bg-black/20 text-white backdrop-blur hover:bg-white/20 transition text-xl"
               >
                 ›
               </button>
             </>
           )}
 
-          {/* Slide Dots */}
-          <div className="absolute z-30 bottom-7 left-0 right-0 flex justify-center gap-3">
+          <div className="absolute z-30 bottom-6 left-0 right-0 flex justify-center gap-2.5">
             {slides.map((_, index) => (
               <button
                 key={index}
                 type="button"
                 onClick={() => setActiveSlide(index)}
                 aria-label={`Go to slide ${index + 1}`}
-                className={`h-2 rounded-full transition-all ${
-                  activeSlide === index
-                    ? "w-9 bg-white"
-                    : "w-2 bg-white/50 hover:bg-white"
+                className={`h-[3px] rounded-full transition-all duration-300 ${
+                  activeSlide === index ? "w-9 bg-white" : "w-4 bg-white/50"
                 }`}
               />
             ))}
@@ -685,20 +593,16 @@ export default function Home() {
       </section>
 
       {/* Categories */}
-      <section id="categories" className="bg-[#f4eae1] py-14">
+      <section id="categories" className="bg-[#f4eae1] py-12 sm:py-16">
         <div className="max-w-7xl mx-auto px-5">
-
-          <div className="text-center mb-10">
-            <p className="text-[#a77b45] text-xs tracking-[4px]">
-              {t.explore}
-            </p>
-
-            <h2 className="font-serif text-3xl md:text-4xl text-[#641e32] mt-2">
+          <div className="text-center mb-9 sm:mb-11">
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.explore}</p>
+            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">
               {t.shopByCategory}
             </h2>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-5">
             {[
               ["🐱", t.collars],
               ["🧸", t.toys],
@@ -708,37 +612,23 @@ export default function Home() {
               <a
                 href="#shop"
                 key={name}
-                className="bg-[#fffaf4] p-7 text-center hover:-translate-y-1 transition shadow-sm"
+                className="bg-[#fffaf4] p-5 sm:p-8 text-center hover:-translate-y-1 transition shadow-sm border border-[#eadbd2]/60"
               >
-                <span className="text-4xl">{emoji}</span>
-
-                <h3 className="font-serif text-lg text-[#641e32] mt-3">
-                  {name}
-                </h3>
-
-                <p className="text-xs text-[#987c70] mt-1">
-                  {t.exploreCollection} →
-                </p>
+                <span className="text-3xl sm:text-4xl">{emoji}</span>
+                <h3 className="font-serif text-base sm:text-lg text-[#641e32] mt-3">{name}</h3>
+                <p className="text-[10px] sm:text-xs text-[#987c70] mt-2">{t.exploreCollection} →</p>
               </a>
             ))}
           </div>
-
         </div>
       </section>
 
       {/* Products */}
-      <section id="shop" className="max-w-7xl mx-auto px-5 py-16">
-
-        <div className="flex flex-col md:flex-row justify-between gap-5 mb-9">
-
+      <section id="shop" className="max-w-7xl mx-auto px-4 sm:px-5 py-14 sm:py-16">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-5 mb-8 sm:mb-10">
           <div>
-            <p className="text-[#a77b45] text-xs tracking-[4px]">
-              {t.selection}
-            </p>
-
-            <h2 className="font-serif text-3xl md:text-4xl text-[#641e32] mt-2">
-              {t.bestSellers}
-            </h2>
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.selection}</p>
+            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">{t.bestSellers}</h2>
           </div>
 
           <input
@@ -746,129 +636,90 @@ export default function Home() {
             placeholder={t.search}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="border border-[#eadbd2] bg-white px-4 py-3 outline-none focus:border-[#641e32] w-full md:w-64"
+            className="border border-[#eadbd2] bg-white px-4 py-3.5 outline-none focus:border-[#641e32] w-full md:w-64 text-sm"
           />
-
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
-
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-7 sm:gap-5">
           {filteredProducts.map((product) => (
-            <article key={product.id} className="group">
-
+            <article key={product.id} className="group min-w-0">
               <a
                 href={`/products/${product.id}`}
                 aria-label={`View ${product.name}`}
-                className="block overflow-hidden bg-[#f4eae1] cursor-pointer"
+                className="block overflow-hidden bg-[#f4eae1]"
               >
                 <img
                   src={product.image}
                   alt={product.name}
-                  className="w-full h-44 md:h-64 object-cover group-hover:scale-105 transition duration-500"
+                  className="w-full h-40 sm:h-52 md:h-64 object-cover group-hover:scale-105 transition duration-500"
                 />
               </a>
 
-              <p className="text-[10px] tracking-widest text-[#a77b45] mt-4">
+              <p className="text-[9px] sm:text-[10px] tracking-widest text-[#a77b45] mt-3 sm:mt-4">
                 {(categoryNames[product.category] || product.category).toUpperCase()}
               </p>
 
-              <h3 className="font-serif text-base md:text-lg mt-1">
-                <a
-                  href={`/products/${product.id}`}
-                  className="hover:text-[#a77b45] transition"
-                >
+              <h3 className="font-serif text-sm sm:text-lg mt-1 leading-snug">
+                <a href={`/products/${product.id}`} className="hover:text-[#a77b45] transition">
                   {product.name}
                 </a>
               </h3>
 
-              <div className="flex items-center justify-between gap-2 mt-3">
-                <span className="font-semibold text-[#641e32]">
-                  {product.price} SAR
-                </span>
-              </div>
+              <p className="font-semibold text-[#641e32] mt-2 text-sm">
+                {product.price} SAR
+              </p>
 
               <div className="grid grid-cols-1 gap-2 mt-3">
-
                 <button
                   onClick={() => addToCart(product.id)}
-                  className={`w-full text-xs py-3 transition ${
+                  className={`w-full text-[10px] sm:text-xs py-3 transition ${
                     addedProduct === product.id
                       ? "bg-green-700 text-white"
                       : "bg-[#641e32] text-white hover:bg-[#842b45]"
                   }`}
                 >
-                  {addedProduct === product.id
-                    ? t.added
-                    : t.addToCart}
+                  {addedProduct === product.id ? t.added : t.addToCart}
                 </button>
 
                 <button
                   onClick={() => buyNow(product.id)}
                   disabled={!cartLoaded}
-                  className="w-full text-xs py-3 border border-[#641e32] text-[#641e32] hover:bg-[#f4eae1] transition disabled:opacity-50"
+                  className="w-full text-[10px] sm:text-xs py-3 border border-[#641e32] text-[#641e32] hover:bg-[#f4eae1] transition disabled:opacity-50"
                 >
-                  {t.buyNow}
+                  {t.buyNow} →
                 </button>
-
               </div>
-
             </article>
           ))}
-
         </div>
 
         {filteredProducts.length === 0 && (
-          <p className="text-center py-12 text-[#987c70]">
-            {t.noProducts}
-          </p>
+          <p className="text-center py-12 text-[#987c70]">{t.noProducts}</p>
         )}
-
       </section>
 
       {/* About */}
-      <section
-        id="about"
-        className="bg-[#641e32] text-white text-center py-16 px-5"
-      >
-
-        <p className="text-[#d7b57e] tracking-[4px] text-xs">
-          {t.promise}
-        </p>
-
-        <h2 className="font-serif text-3xl md:text-4xl mt-4">
-          {t.aboutTitle}
-        </h2>
-
+      <section id="about" className="bg-[#641e32] text-white text-center py-14 sm:py-16 px-5">
+        <p className="text-[#d7b57e] tracking-[4px] text-[10px]">{t.promise}</p>
+        <h2 className="font-serif text-3xl sm:text-4xl mt-4">{t.aboutTitle}</h2>
         <p className="text-sm text-[#eadbd2] max-w-lg mx-auto mt-5 leading-7">
           {t.aboutDescription}
         </p>
-
       </section>
 
       {/* Footer */}
       <footer className="bg-[#29171c] text-[#eadbd2] py-9 px-5 text-center">
-
-        <h2 className="font-serif text-2xl text-white">
-          {storeName}
-        </h2>
-
-        <p className="text-xs tracking-widest mt-2">
-          {t.footer}
-        </p>
-
-        <p className="text-xs mt-6">
-          {t.rights}
-        </p>
-
+        <h2 className="font-serif text-2xl text-white">{storeName}</h2>
+        <p className="text-[9px] tracking-[3px] mt-2">{t.footer}</p>
+        <p className="text-[10px] sm:text-xs mt-6">{t.rights}</p>
       </footer>
 
-      {/* Success Notification */}
+      {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 left-5 md:left-auto md:w-auto z-[70] bg-[#641e32] text-white px-6 py-4 shadow-xl rounded-sm text-sm text-center">
+        <div className="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 sm:w-auto z-[70] bg-[#641e32] text-white px-6 py-4 shadow-xl text-sm text-center">
           {toast}
         </div>
       )}
-
     </main>
   );
 }
