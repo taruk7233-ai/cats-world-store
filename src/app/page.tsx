@@ -168,8 +168,7 @@ function cleanSlides(value: unknown): HeroSlide[] {
           ? slide.button_text.trim()
           : "SHOP NOW",
       button_link:
-        typeof slide.button_link === "string" &&
-        slide.button_link.trim()
+        typeof slide.button_link === "string" && slide.button_link.trim()
           ? slide.button_link.trim()
           : "#shop",
       enabled: slide.enabled === true,
@@ -193,8 +192,12 @@ export default function Home() {
   const [slides, setSlides] = useState<HeroSlide[]>(defaultSlides);
   const [activeSlide, setActiveSlide] = useState(0);
 
-  // Forces browsers to request fresh image URLs
-  const [imageVersion, setImageVersion] = useState(() => Date.now());
+  // IMPORTANT: Do not call Date.now() during the initial render.
+  const [imageVersion, setImageVersion] = useState(0);
+
+  useEffect(() => {
+    setImageVersion(Date.now());
+  }, []);
 
   const freshImageUrl = useCallback(
     (url: string) => {
@@ -202,10 +205,7 @@ export default function Home() {
 
       try {
         const imageUrl = new URL(url);
-        imageUrl.searchParams.set(
-          "cw_version",
-          String(imageVersion)
-        );
+        imageUrl.searchParams.set("cw_version", String(imageVersion));
         return imageUrl.toString();
       } catch {
         return url;
@@ -241,7 +241,7 @@ export default function Home() {
     }
   }, [language]);
 
-  // Load the latest Store Settings
+  // Load latest Store Settings
   useEffect(() => {
     let isMounted = true;
     let requestNumber = 0;
@@ -259,14 +259,11 @@ export default function Home() {
         if (!isMounted || thisRequest !== requestNumber) return;
 
         if (error) {
-          console.error(
-            "Could not load store settings:",
-            error.message
-          );
+          console.error("Could not load store settings:", error.message);
           return;
         }
 
-        // Update image version whenever settings are fetched
+        // Refresh image URLs after settings are fetched.
         setImageVersion(Date.now());
 
         setLogoUrl(data?.logo_url || "");
@@ -278,14 +275,7 @@ export default function Home() {
         if (latestSlides.length > 0) {
           setSlides(latestSlides);
           setActiveSlide(0);
-          console.log(
-            "Latest Hero Slides loaded:",
-            latestSlides.length
-          );
-          console.log(
-            "Latest Hero Slide URLs:",
-            latestSlides.map((slide) => slide.image_url)
-          );
+          console.log("Latest Hero Slides loaded:", latestSlides.length);
         } else {
           setSlides(defaultSlides);
           setActiveSlide(0);
@@ -298,7 +288,6 @@ export default function Home() {
 
     void loadStoreSettings();
 
-    // Refresh settings when customer returns to the page
     const handlePageShow = () => {
       void loadStoreSettings();
     };
@@ -310,18 +299,12 @@ export default function Home() {
     };
 
     window.addEventListener("pageshow", handlePageShow);
-    document.addEventListener(
-      "visibilitychange",
-      handleVisibilityChange
-    );
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       isMounted = false;
       window.removeEventListener("pageshow", handlePageShow);
-      document.removeEventListener(
-        "visibilitychange",
-        handleVisibilityChange
-      );
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, []);
 
@@ -430,9 +413,7 @@ export default function Home() {
     setToast(t.addedToast);
 
     window.setTimeout(() => {
-      setAddedProduct((current) =>
-        current === id ? null : current
-      );
+      setAddedProduct((current) => current === id ? null : current);
       setToast("");
     }, 1800);
   };
@@ -449,10 +430,7 @@ export default function Home() {
     };
 
     try {
-      localStorage.setItem(
-        "cats-world-cart",
-        JSON.stringify(updatedCart)
-      );
+      localStorage.setItem("cats-world-cart", JSON.stringify(updatedCart));
 
       trackEvent("add_to_cart", {
         currency: "SAR",
@@ -591,8 +569,6 @@ export default function Home() {
 
           {/* Right Actions */}
           <div className="flex items-center justify-end gap-2 sm:gap-3">
-
-            {/* Language Button */}
             <button
               type="button"
               onClick={() => setLanguage(isArabic ? "en" : "ar")}
@@ -609,7 +585,6 @@ export default function Home() {
               </span>
             </button>
 
-            {/* Cart */}
             <a
               href="/cart"
               className="relative w-10 h-10 flex items-center justify-center rounded-lg text-[#641e32] hover:bg-[#f4eae1] transition"
@@ -652,7 +627,6 @@ export default function Home() {
       {/* Hero Slider */}
       <section className="relative w-full overflow-hidden bg-[#29171c]">
         <div className="relative min-h-[490px] h-[72vh] max-h-[680px] flex items-center">
-
           {slides.map((slide, index) => (
             <div
               key={`${slide.image_url}-${index}`}
@@ -685,11 +659,7 @@ export default function Home() {
           ))}
 
           <div className="relative z-20 max-w-7xl mx-auto w-full px-7 sm:px-12 md:px-16 py-16">
-            <div
-              className={`max-w-[620px] text-white ${
-                isArabic ? "mr-auto text-right" : "mr-0 text-left"
-              }`}
-            >
+            <div className={`max-w-[620px] text-white ${isArabic ? "mr-auto text-right" : "mr-0 text-left"}`}>
               <p className="text-[#e0bd82] tracking-[3px] text-[10px] sm:text-xs font-bold mb-5">
                 {t.welcome}
               </p>
@@ -701,8 +671,7 @@ export default function Home() {
               </h1>
 
               <p className="mt-5 text-[#f1e5dc] leading-7 max-w-md text-[13px] sm:text-base">
-                {isArabic &&
-                currentSlide.description === defaultSlides[0].description
+                {isArabic && currentSlide.description === defaultSlides[0].description
                   ? t.heroDescription
                   : currentSlide.description}
               </p>
@@ -711,8 +680,7 @@ export default function Home() {
                 href={currentSlide.button_link || "#shop"}
                 className="inline-flex items-center justify-center mt-7 bg-[#641e32] text-white px-7 sm:px-9 py-3.5 sm:py-4 text-[11px] sm:text-xs font-semibold tracking-[2px] hover:bg-[#842b45] transition shadow-lg"
               >
-                {isArabic &&
-                currentSlide.button_text === defaultSlides[0].button_text
+                {isArabic && currentSlide.button_text === defaultSlides[0].button_text
                   ? t.shopCollection
                   : currentSlide.button_text}
                 <span className="ml-2">→</span>
@@ -756,9 +724,7 @@ export default function Home() {
                 onClick={() => setActiveSlide(index)}
                 aria-label={`Go to slide ${index + 1}`}
                 className={`h-[3px] rounded-full transition-all duration-300 ${
-                  activeSlide === index
-                    ? "w-9 bg-white"
-                    : "w-4 bg-white/50"
+                  activeSlide === index ? "w-9 bg-white" : "w-4 bg-white/50"
                 }`}
               />
             ))}
@@ -770,9 +736,7 @@ export default function Home() {
       <section id="categories" className="bg-[#f4eae1] py-12 sm:py-16">
         <div className="max-w-7xl mx-auto px-5">
           <div className="text-center mb-9 sm:mb-11">
-            <p className="text-[#a77b45] text-[10px] tracking-[4px]">
-              {t.explore}
-            </p>
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.explore}</p>
             <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">
               {t.shopByCategory}
             </h2>
@@ -791,12 +755,8 @@ export default function Home() {
                 className="bg-[#fffaf4] p-5 sm:p-8 text-center hover:-translate-y-1 transition shadow-sm border border-[#eadbd2]/60"
               >
                 <span className="text-3xl sm:text-4xl">{emoji}</span>
-                <h3 className="font-serif text-base sm:text-lg text-[#641e32] mt-3">
-                  {name}
-                </h3>
-                <p className="text-[10px] sm:text-xs text-[#987c70] mt-2">
-                  {t.exploreCollection} →
-                </p>
+                <h3 className="font-serif text-base sm:text-lg text-[#641e32] mt-3">{name}</h3>
+                <p className="text-[10px] sm:text-xs text-[#987c70] mt-2">{t.exploreCollection} →</p>
               </a>
             ))}
           </div>
@@ -804,18 +764,11 @@ export default function Home() {
       </section>
 
       {/* Products */}
-      <section
-        id="shop"
-        className="max-w-7xl mx-auto px-4 sm:px-5 py-14 sm:py-16"
-      >
+      <section id="shop" className="max-w-7xl mx-auto px-4 sm:px-5 py-14 sm:py-16">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-5 mb-8 sm:mb-10">
           <div>
-            <p className="text-[#a77b45] text-[10px] tracking-[4px]">
-              {t.selection}
-            </p>
-            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">
-              {t.bestSellers}
-            </h2>
+            <p className="text-[#a77b45] text-[10px] tracking-[4px]">{t.selection}</p>
+            <h2 className="font-serif text-3xl sm:text-4xl text-[#641e32] mt-2">{t.bestSellers}</h2>
           </div>
 
           <input
@@ -830,11 +783,7 @@ export default function Home() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-7 sm:gap-5">
           {filteredProducts.map((product) => (
             <article key={product.id} className="group min-w-0">
-              <a
-                href={`/products/${product.id}`}
-                aria-label={`View ${product.name}`}
-                className="block overflow-hidden bg-[#f4eae1]"
-              >
+              <a href={`/products/${product.id}`} aria-label={`View ${product.name}`} className="block overflow-hidden bg-[#f4eae1]">
                 <img
                   src={product.image}
                   alt={product.name}
@@ -848,17 +797,12 @@ export default function Home() {
               </p>
 
               <h3 className="font-serif text-sm sm:text-lg mt-1 leading-snug">
-                <a
-                  href={`/products/${product.id}`}
-                  className="hover:text-[#a77b45] transition"
-                >
+                <a href={`/products/${product.id}`} className="hover:text-[#a77b45] transition">
                   {product.name}
                 </a>
               </h3>
 
-              <p className="font-semibold text-[#641e32] mt-2 text-sm">
-                {product.price} SAR
-              </p>
+              <p className="font-semibold text-[#641e32] mt-2 text-sm">{product.price} SAR</p>
 
               <div className="grid grid-cols-1 gap-2 mt-3">
                 <button
@@ -887,23 +831,14 @@ export default function Home() {
         </div>
 
         {filteredProducts.length === 0 && (
-          <p className="text-center py-12 text-[#987c70]">
-            {t.noProducts}
-          </p>
+          <p className="text-center py-12 text-[#987c70]">{t.noProducts}</p>
         )}
       </section>
 
       {/* About */}
-      <section
-        id="about"
-        className="bg-[#641e32] text-white text-center py-14 sm:py-16 px-5"
-      >
-        <p className="text-[#d7b57e] tracking-[4px] text-[10px]">
-          {t.promise}
-        </p>
-        <h2 className="font-serif text-3xl sm:text-4xl mt-4">
-          {t.aboutTitle}
-        </h2>
+      <section id="about" className="bg-[#641e32] text-white text-center py-14 sm:py-16 px-5">
+        <p className="text-[#d7b57e] tracking-[4px] text-[10px]">{t.promise}</p>
+        <h2 className="font-serif text-3xl sm:text-4xl mt-4">{t.aboutTitle}</h2>
         <p className="text-sm text-[#eadbd2] max-w-lg mx-auto mt-5 leading-7">
           {t.aboutDescription}
         </p>
