@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 
 const OWNER_ID = "d6d7f71f-92e7-4caa-a3cb-b09c9590b70a";
@@ -31,9 +32,40 @@ type Order = {
   created_at: string;
 };
 
+function statusColor(status: string) {
+  switch (status?.toLowerCase()) {
+    case "pending":
+      return "bg-yellow-100 text-yellow-800";
+    case "processing":
+      return "bg-blue-100 text-blue-800";
+    case "shipped":
+      return "bg-purple-100 text-purple-800";
+    case "delivered":
+      return "bg-green-100 text-green-800";
+    case "cancelled":
+      return "bg-red-100 text-red-800";
+    default:
+      return "bg-gray-100 text-gray-700";
+  }
+}
+
+function customerValue(
+  customer: Record<string, any>,
+  keys: string[]
+) {
+  for (const key of keys) {
+    if (customer?.[key]) return String(customer[key]);
+  }
+  return "Not provided";
+}
+
 export default function OrdersPage() {
+  const searchParams = useSearchParams();
+  const requestedStatus = searchParams.get("status") || "All";
+
   const [orders, setOrders] = useState<Order[]>([]);
-  const [draftStatuses, setDraftStatuses] = useState<Record<string, string>>({});
+  const [draftStatuses, setDraftStatuses] =
+    useState<Record<string, string>>({});
   const [role, setRole] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -46,8 +78,10 @@ export default function OrdersPage() {
     setSuccess("");
 
     try {
-      const { data: { user }, error: authError } =
-        await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
       if (authError || !user) {
         window.location.href = "/admin";
@@ -95,11 +129,12 @@ export default function OrdersPage() {
       setOrders(loadedOrders);
 
       const drafts: Record<string, string> = {};
+
       loadedOrders.forEach((order) => {
         drafts[order.order_id] = order.status;
       });
-      setDraftStatuses(drafts);
 
+      setDraftStatuses(drafts);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not load orders."
@@ -117,6 +152,7 @@ export default function OrdersPage() {
     if (role === "moderator") return;
 
     const newStatus = draftStatuses[orderId];
+
     const currentOrder = orders.find(
       (order) => order.order_id === orderId
     );
@@ -148,21 +184,29 @@ export default function OrdersPage() {
         )
       );
 
-      setSuccess(`Order #${orderId} status updated successfully!`);
+      setSuccess(
+        `Order #${orderId} status updated to ${newStatus}!`
+      );
     }
 
     setUpdating("");
   }
 
-  function customerValue(
-    customer: Record<string, any>,
-    keys: string[]
-  ) {
-    for (const key of keys) {
-      if (customer?.[key]) return String(customer[key]);
-    }
-    return "Not provided";
-  }
+  const filteredOrders =
+    requestedStatus === "All"
+      ? orders
+      : orders.filter(
+          (order) =>
+            order.status?.toLowerCase() === requestedStatus.toLowerCase()
+        );
+
+  const counts = statuses.reduce((result, status) => {
+    result[status] = orders.filter(
+      (order) =>
+        order.status?.toLowerCase() === status.toLowerCase()
+    ).length;
+    return result;
+  }, {} as Record<string, number>);
 
   if (loading) {
     return (
@@ -179,7 +223,9 @@ export default function OrdersPage() {
       <header className="bg-[#781d35] text-white p-5 flex justify-between items-center gap-3">
         <div>
           <h1 className="text-2xl font-bold">Cat&apos;s World</h1>
-          <p className="text-sm text-pink-100">Orders Management</p>
+          <p className="text-sm text-pink-100">
+            Orders Management
+          </p>
         </div>
 
         <a
@@ -222,22 +268,78 @@ export default function OrdersPage() {
           </div>
         )}
 
-        {orders.length === 0 ? (
+        {/* Status Filter Cards */}
+        <div className="bg-white rounded-2xl border border-pink-100 shadow-sm p-5 mb-6">
+          <h3 className="font-bold text-lg mb-4">
+            Filter Orders by Status
+          </h3>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {["All", ...statuses].map((status) => {
+              const count =
+                status === "All"
+                  ? orders.length
+                  : counts[status] || 0;
+
+              const active =
+                requestedStatus.toLowerCase() === status.toLowerCase();
+
+              return (
+                <a
+                  key={status}
+                  href={
+                    status === "All"
+                      ? "/admin/orders"
+                      : `/admin/orders?status=${encodeURIComponent(status)}`
+                  }
+                  className={`rounded-xl border p-4 text-center transition-all ${
+                    active
+                      ? "bg-[#781d35] text-white border-[#781d35]"
+                      : "bg-white border-pink-100 hover:border-[#781d35]"
+                  }`}
+                >
+                  <p className="text-xs font-semibold">{status}</p>
+                  <p className="text-2xl font-bold mt-2">{count}</p>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
+          <h3 className="text-xl font-bold">
+            {requestedStatus === "All"
+              ? "All Orders"
+              : `${requestedStatus} Orders`}
+          </h3>
+
+          {requestedStatus !== "All" && (
+            <a
+              href="/admin/orders"
+              className="text-sm font-bold text-[#781d35] underline"
+            >
+              Clear Filter
+            </a>
+          )}
+        </div>
+
+        {filteredOrders.length === 0 ? (
           <div className="bg-white rounded-2xl p-10 text-center shadow-sm">
             <div className="text-5xl mb-4">📦</div>
-            <h3 className="text-xl font-bold">No Orders Yet</h3>
+            <h3 className="text-xl font-bold">No Orders Found</h3>
             <p className="text-gray-500 mt-2">
-              Customer orders will appear here.
+              No orders match this status.
             </p>
           </div>
         ) : (
           <div className="space-y-5">
-            {orders.map((order) => {
+            {filteredOrders.map((order) => {
               const customer = order.customer || {};
               const selectedStatus =
                 draftStatuses[order.order_id] ?? order.status;
 
-              const hasChanges = selectedStatus !== order.status;
+              const hasChanges =
+                selectedStatus !== order.status;
 
               return (
                 <article
@@ -254,7 +356,9 @@ export default function OrdersPage() {
                       </p>
                     </div>
 
-                    <span className="bg-pink-100 text-[#781d35] rounded-full px-4 py-2 text-sm font-bold">
+                    <span
+                      className={`rounded-full px-4 py-2 text-sm font-bold ${statusColor(order.status)}`}
+                    >
                       {order.status}
                     </span>
                   </div>
@@ -263,7 +367,11 @@ export default function OrdersPage() {
                     <div>
                       <p className="text-xs text-gray-500">CUSTOMER NAME</p>
                       <p className="font-semibold">
-                        {customerValue(customer, ["name", "fullName", "full_name"])}
+                        {customerValue(customer, [
+                          "name",
+                          "fullName",
+                          "full_name",
+                        ])}
                       </p>
                     </div>
 
@@ -277,13 +385,33 @@ export default function OrdersPage() {
                     <div className="sm:col-span-2">
                       <p className="text-xs text-gray-500">ADDRESS</p>
                       <p className="font-semibold">
-                        {customerValue(customer, ["address", "fullAddress", "full_address"])}
+                        {customerValue(customer, [
+                          "address",
+                          "fullAddress",
+                          "full_address",
+                        ])}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-gray-500">CITY</p>
+                      <p className="font-semibold">
+                        {customerValue(customer, ["city"])}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-xs text-gray-500">DISTRICT</p>
+                      <p className="font-semibold">
+                        {customerValue(customer, ["district"])}
                       </p>
                     </div>
                   </div>
 
                   <div className="border-t border-b py-4 mb-4">
-                    <h4 className="font-bold mb-3">Ordered Products</h4>
+                    <h4 className="font-bold mb-3">
+                      Ordered Products
+                    </h4>
 
                     {(order.items || []).map((item, index) => (
                       <div
@@ -308,14 +436,17 @@ export default function OrdersPage() {
                       <span>Items</span>
                       <span>{order.total_items}</span>
                     </div>
+
                     <div className="flex justify-between">
                       <span>Subtotal</span>
                       <span>SAR {order.subtotal}</span>
                     </div>
+
                     <div className="flex justify-between">
                       <span>Delivery</span>
                       <span>SAR {order.delivery}</span>
                     </div>
+
                     <div className="flex justify-between font-bold text-lg text-[#781d35]">
                       <span>Total</span>
                       <span>SAR {order.total}</span>
@@ -360,8 +491,8 @@ export default function OrdersPage() {
                         {updating === order.order_id
                           ? "Saving..."
                           : hasChanges
-                          ? "Save Changes"
-                          : "No Changes to Save"}
+                            ? "Save Changes"
+                            : "No Changes to Save"}
                       </button>
                     )}
 
