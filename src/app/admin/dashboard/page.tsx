@@ -248,7 +248,6 @@ export default function AdminDashboard() {
           setDataLoading(true);
         }
 
-        // Load all orders in pages instead of limiting to 500.
         const allOrders: Order[] = [];
         let offset = 0;
         const pageSize = 1000;
@@ -346,6 +345,7 @@ export default function AdminDashboard() {
   if (!role) return null;
 
   const roleMenus = menus[role];
+
   const pendingOrders = orders.filter(
     (o) => o.status?.toLowerCase() === "pending"
   );
@@ -373,19 +373,65 @@ export default function AdminDashboard() {
   const bestSelling = getBestSelling(orders);
   const recentOrders = orders.slice(0, 5);
 
-  const statusCounts = orders.reduce((result, order) => {
-    const status = order.status || "Unknown";
-    result[status] = (result[status] || 0) + 1;
+  const statusNames = [
+    "Pending",
+    "Processing",
+    "Shipped",
+    "Delivered",
+    "Cancelled",
+  ];
+
+  const statusCounts = statusNames.reduce((result, status) => {
+    result[status] = orders.filter(
+      (order) =>
+        (order.status || "").toLowerCase() === status.toLowerCase()
+    ).length;
     return result;
   }, {} as Record<string, number>);
 
   const stats = [
-    { title: "Total Orders", value: orders.length.toString(), icon: "📦", note: "All recorded orders" },
-    { title: "Pending Orders", value: pendingOrders.length.toString(), icon: "⏳", note: "Waiting for processing" },
-    { title: "Total Order Value", value: money(totalOrderValue), icon: "💰", note: "All recorded order values" },
-    { title: "Active Products", value: activeProducts.length.toString(), icon: "🐱", note: "Currently active products" },
-    { title: "Low Stock", value: lowStock.length.toString(), icon: "⚠️", note: "1–5 units remaining" },
-    { title: "Out of Stock", value: outOfStock.length.toString(), icon: "🚫", note: "No stock available" },
+    {
+      title: "Total Orders",
+      value: orders.length.toString(),
+      icon: "📦",
+      note: "View all recorded orders",
+      href: "/admin/orders",
+    },
+    {
+      title: "Pending Orders",
+      value: pendingOrders.length.toString(),
+      icon: "⏳",
+      note: "Waiting for processing",
+      href: "/admin/orders?status=Pending",
+    },
+    {
+      title: "Total Order Value",
+      value: money(totalOrderValue),
+      icon: "💰",
+      note: "View order records",
+      href: "/admin/orders",
+    },
+    {
+      title: "Active Products",
+      value: activeProducts.length.toString(),
+      icon: "🐱",
+      note: "Manage active products",
+      href: "/admin/products",
+    },
+    {
+      title: "Low Stock",
+      value: lowStock.length.toString(),
+      icon: "⚠️",
+      note: "1–5 units remaining",
+      href: "/admin/products",
+    },
+    {
+      title: "Out of Stock",
+      value: outOfStock.length.toString(),
+      icon: "🚫",
+      note: "No stock available",
+      href: "/admin/products",
+    },
   ];
 
   return (
@@ -444,18 +490,28 @@ export default function AdminDashboard() {
           </span>
         </div>
 
+        {/* Clickable Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
           {stats.map((stat) => (
-            <div key={stat.title} className="bg-white border border-pink-100 rounded-2xl p-5 shadow-sm">
+            <a
+              key={stat.title}
+              href={stat.href}
+              className="block text-left bg-white border border-pink-100 rounded-2xl p-5 shadow-sm hover:shadow-lg hover:border-[#781d35] hover:-translate-y-0.5 transition-all focus:outline-none focus:ring-2 focus:ring-[#781d35]"
+            >
               <div className="flex justify-between items-center">
-                <p className="text-sm text-gray-500 font-medium">{stat.title}</p>
+                <p className="text-sm text-gray-500 font-medium">
+                  {stat.title}
+                </p>
                 <span className="text-3xl">{stat.icon}</span>
               </div>
               <h3 className="text-2xl font-bold text-[#781d35] mt-4 break-words">
                 {stat.value}
               </h3>
               <p className="text-xs text-gray-400 mt-2">{stat.note}</p>
-            </div>
+              <p className="text-xs font-bold text-[#781d35] mt-3">
+                Open →
+              </p>
+            </a>
           ))}
         </div>
 
@@ -473,9 +529,14 @@ export default function AdminDashboard() {
               { label: "This Month", value: sales.month, icon: "📈" },
               { label: "All Time", value: sales.all, icon: "💎" },
             ].map((item) => (
-              <div key={item.label} className="rounded-xl bg-[#fff8f3] border border-pink-100 p-5">
+              <div
+                key={item.label}
+                className="rounded-xl bg-[#fff8f3] border border-pink-100 p-5"
+              >
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-gray-500">{item.label}</span>
+                  <span className="text-sm text-gray-500">
+                    {item.label}
+                  </span>
                   <span className="text-2xl">{item.icon}</span>
                 </div>
                 <p className="text-xl font-bold text-[#781d35] mt-3">
@@ -484,35 +545,40 @@ export default function AdminDashboard() {
               </div>
             ))}
           </div>
+
           <p className="text-xs text-gray-400 mt-4">
             Values include all order statuses, including pending and cancelled orders.
           </p>
         </div>
 
-        {/* Order Status */}
+        {/* Clickable Order Status Overview */}
         <div className="bg-white border border-pink-100 rounded-2xl p-6 shadow-sm mb-8">
           <h3 className="text-lg font-bold">Order Status Overview</h3>
           <p className="text-sm text-gray-500 mt-1">
-            Number of orders in each status
+            Click a status to view matching orders.
           </p>
 
-          {Object.keys(statusCounts).length === 0 ? (
-            <p className="text-center text-gray-400 py-8">No orders found.</p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mt-5">
-              {Object.entries(statusCounts).map(([status, count]) => (
-                <div key={status} className="rounded-xl border border-pink-100 p-4">
-                  <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${getStatusColor(status)}`}>
-                    {status}
-                  </span>
-                  <p className="text-2xl font-bold text-[#781d35] mt-3">
-                    {count}
-                  </p>
-                  <p className="text-xs text-gray-400">Orders</p>
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mt-5">
+            {Object.entries(statusCounts).map(([status, count]) => (
+              <a
+                key={status}
+                href={`/admin/orders?status=${encodeURIComponent(status)}`}
+                className="block rounded-xl border border-pink-100 p-4 hover:border-[#781d35] hover:shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-[#781d35]"
+              >
+                <span
+                  className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${getStatusColor(status)}`}
+                >
+                  {status}
+                </span>
+                <p className="text-2xl font-bold text-[#781d35] mt-3">
+                  {count}
+                </p>
+                <p className="text-xs text-gray-400">
+                  Orders · Click to view
+                </p>
+              </a>
+            ))}
+          </div>
         </div>
 
         {/* Stock Alerts */}
@@ -524,7 +590,10 @@ export default function AdminDashboard() {
                 Products that need restocking
               </p>
             </div>
-            <a href="/admin/products" className="text-sm font-bold text-[#781d35] hover:underline">
+            <a
+              href="/admin/products"
+              className="text-sm font-bold text-[#781d35] hover:underline"
+            >
               Manage Products →
             </a>
           </div>
@@ -537,20 +606,36 @@ export default function AdminDashboard() {
           ) : (
             <div className="mt-5 space-y-3">
               {outOfStock.map((product) => (
-                <div key={product.id} className="flex justify-between items-center gap-3 rounded-xl bg-red-50 border border-red-100 p-4">
+                <div
+                  key={product.id}
+                  className="flex justify-between items-center gap-3 rounded-xl bg-red-50 border border-red-100 p-4"
+                >
                   <div className="min-w-0">
-                    <p className="font-semibold text-red-800 truncate">{product.name}</p>
-                    <p className="text-xs text-red-600 mt-1">Out of stock</p>
+                    <p className="font-semibold text-red-800 truncate">
+                      {product.name}
+                    </p>
+                    <p className="text-xs text-red-600 mt-1">
+                      Out of stock
+                    </p>
                   </div>
-                  <span className="text-sm font-bold text-red-700 shrink-0">0 units</span>
+                  <span className="text-sm font-bold text-red-700 shrink-0">
+                    0 units
+                  </span>
                 </div>
               ))}
 
               {lowStock.map((product) => (
-                <div key={product.id} className="flex justify-between items-center gap-3 rounded-xl bg-yellow-50 border border-yellow-100 p-4">
+                <div
+                  key={product.id}
+                  className="flex justify-between items-center gap-3 rounded-xl bg-yellow-50 border border-yellow-100 p-4"
+                >
                   <div className="min-w-0">
-                    <p className="font-semibold text-yellow-900 truncate">{product.name}</p>
-                    <p className="text-xs text-yellow-700 mt-1">Low stock</p>
+                    <p className="font-semibold text-yellow-900 truncate">
+                      {product.name}
+                    </p>
+                    <p className="text-xs text-yellow-700 mt-1">
+                      Low stock
+                    </p>
                   </div>
                   <span className="text-sm font-bold text-yellow-800 shrink-0">
                     {product.stock} units
@@ -571,17 +656,26 @@ export default function AdminDashboard() {
 
             <div className="flex items-end gap-3 h-48 mt-8">
               {monthlySales.map((month) => (
-                <div key={month.label} className="flex-1 flex flex-col items-center justify-end h-full">
+                <div
+                  key={month.label}
+                  className="flex-1 flex flex-col items-center justify-end h-full"
+                >
                   <span className="text-[10px] text-gray-500 mb-2 text-center">
-                    {month.total > 0 ? Math.round(month.total).toLocaleString("en-SA") : ""}
+                    {month.total > 0
+                      ? Math.round(month.total).toLocaleString("en-SA")
+                      : ""}
                   </span>
                   <div className="w-full flex-1 flex items-end">
                     <div
                       className="w-full bg-[#781d35] rounded-t-lg min-h-[3px]"
-                      style={{ height: `${(month.total / maxSales) * 100}%` }}
+                      style={{
+                        height: `${(month.total / maxSales) * 100}%`,
+                      }}
                     />
                   </div>
-                  <span className="text-xs text-gray-500 mt-2">{month.label}</span>
+                  <span className="text-xs text-gray-500 mt-2">
+                    {month.label}
+                  </span>
                 </div>
               ))}
             </div>
@@ -601,12 +695,17 @@ export default function AdminDashboard() {
             ) : (
               <div className="mt-5 space-y-4">
                 {bestSelling.map((product, index) => (
-                  <div key={product.name} className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3 last:border-0">
+                  <div
+                    key={product.name}
+                    className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3 last:border-0"
+                  >
                     <div className="flex items-center gap-3 min-w-0">
                       <span className="bg-pink-50 text-[#781d35] rounded-lg w-9 h-9 flex items-center justify-center font-bold shrink-0">
                         {index + 1}
                       </span>
-                      <span className="font-semibold text-sm truncate">{product.name}</span>
+                      <span className="font-semibold text-sm truncate">
+                        {product.name}
+                      </span>
                     </div>
                     <span className="text-sm font-bold text-[#781d35] shrink-0">
                       {product.quantity} sold
@@ -627,7 +726,10 @@ export default function AdminDashboard() {
                 Your latest customer orders
               </p>
             </div>
-            <a href="/admin/orders" className="text-sm font-bold text-[#781d35] hover:underline">
+            <a
+              href="/admin/orders"
+              className="text-sm font-bold text-[#781d35] hover:underline"
+            >
               View All →
             </a>
           </div>
@@ -651,17 +753,30 @@ export default function AdminDashboard() {
                 </thead>
                 <tbody>
                   {recentOrders.map((order, index) => (
-                    <tr key={`${order.order_id}-${index}`} className="border-b border-gray-100 last:border-0">
-                      <td className="py-4 pr-4 font-semibold">{order.order_id || "—"}</td>
-                      <td className="py-4 pr-4">{customerName(order.customer)}</td>
-                      <td className="py-4 pr-4 font-semibold">{money(Number(order.total || 0))}</td>
+                    <tr
+                      key={`${order.order_id}-${index}`}
+                      className="border-b border-gray-100 last:border-0"
+                    >
+                      <td className="py-4 pr-4 font-semibold">
+                        {order.order_id || "—"}
+                      </td>
                       <td className="py-4 pr-4">
-                        <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${getStatusColor(order.status || "")}`}>
+                        {customerName(order.customer)}
+                      </td>
+                      <td className="py-4 pr-4 font-semibold">
+                        {money(Number(order.total || 0))}
+                      </td>
+                      <td className="py-4 pr-4">
+                        <span
+                          className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${getStatusColor(order.status || "")}`}
+                        >
                           {order.status || "Unknown"}
                         </span>
                       </td>
                       <td className="py-4 whitespace-nowrap text-gray-500">
-                        {order.created_at ? new Date(order.created_at).toLocaleDateString("en-SA") : "—"}
+                        {order.created_at
+                          ? new Date(order.created_at).toLocaleDateString("en-SA")
+                          : "—"}
                       </td>
                     </tr>
                   ))}
@@ -698,7 +813,9 @@ export default function AdminDashboard() {
                 </span>
               </div>
               <h3 className="font-bold text-lg mt-5">{item.name}</h3>
-              <p className="text-sm text-gray-500 mt-2">{item.description}</p>
+              <p className="text-sm text-gray-500 mt-2">
+                {item.description}
+              </p>
             </a>
           ))}
         </div>
